@@ -2,8 +2,8 @@ name: 100% Free Cloud Video Factory (Shorts + Long)
 
 on:
   schedule:
-    # Auto-posts 4 times a day 24/7 with zero IP blocks
-    - cron: '0 */6 * * *'
+    # 6 uploads/day (every 4 hours): 6 Shorts/day, and automatically swaps the 12:00 UTC (5:30 PM IST) slot to a Long Video every 3 days
+    - cron: '0 0,4,8,12,16,20 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -34,9 +34,19 @@ jobs:
         env:
           YT_TOKEN_POOL_JSON: ${{ secrets.YT_TOKEN_POOL_JSON }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CHANNEL_NAME: 'Bundleclips01'
+          TOP_RIGHT_CTA: 'Like / Comment / Subscribe'
           MUSIC_VOLUME: '0.22'
         run: |
-          MODE="${{ github.event.inputs.mode || 'short' }}"
+          if [ -n "${{ github.event.inputs.mode }}" ]; then
+            MODE="${{ github.event.inputs.mode }}"
+          elif [ "$(( $(date +%-j) % 3 ))" -eq 0 ] && [ "$(date +%-H)" -eq 12 ]; then
+            MODE="long"
+          else
+            MODE="short"
+          fi
           NICHE="${{ github.event.inputs.niche || 'GTA 6 Secrets and Open World Facts' }}"
+          echo "Scheduled Mode: $MODE | Niche: $NICHE"
           python3 cloud_studio_24x7.py --mode "$MODE" --niche "$NICHE"
