@@ -1,0 +1,42 @@
+name: 100% Free Cloud Video Factory (Shorts + Long)
+
+on:
+  schedule:
+    # Auto-posts 4 times a day 24/7 with zero IP blocks
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Video format (short = 9:16, long = 16:9)'
+        required: true
+        default: 'short'
+        type: choice
+        options:
+          - short
+          - long
+      niche:
+        description: 'Topic / Niche (e.g. GTA 6 Secrets, Space Facts, Horror Stories)'
+        required: true
+        default: 'GTA 6 Secrets and Open World Facts'
+
+jobs:
+  generate-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install -U edge-tts requests pillow
+      - name: Generate & Auto-Upload Video to YouTube
+        env:
+          YT_TOKEN_POOL_JSON: ${{ secrets.YT_TOKEN_POOL_JSON }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MUSIC_VOLUME: '0.22'
+        run: |
+          MODE="${{ github.event.inputs.mode || 'short' }}"
+          NICHE="${{ github.event.inputs.niche || 'GTA 6 Secrets and Open World Facts' }}"
+          python3 cloud_studio_24x7.py --mode "$MODE" --niche "$NICHE"
