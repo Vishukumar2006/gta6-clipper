@@ -283,7 +283,7 @@ def discover_creator_gta6_videos(queries: List[str], uploaded_ids: Set[str]) -> 
     seen: Set[str] = set()
 
     for query in picked_queries:
-        cmd = ["yt-dlp", "--flat-playlist", "--dump-json", f"ytsearch8:{query}"]
+        cmd = ["yt-dlp", "--js-runtimes", "node", "--flat-playlist", "--dump-json", f"ytsearch8:{query}"]
         print(f"[DISCOVER] Searching creator clips: '{query}' (0 API quota)...")
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -311,41 +311,72 @@ def discover_creator_gta6_videos(queries: List[str], uploaded_ids: Set[str]) -> 
     return candidates
 
 
+def _prepare_cookies_file(tmp_dir: str) -> Optional[str]:
+    raw_cookies = os.environ.get("YT_COOKIES_TXT", "").strip()
+    if not raw_cookies:
+        return None
+    cookie_path = os.path.join(tmp_dir, "cookies.txt")
+    with open(cookie_path, "w", encoding="utf-8") as f:
+        f.write(raw_cookies + "\n")
+    print("[YT-DLP] Loaded YT_COOKIES_TXT secret for 24/7 cloud download.")
+    return cookie_path
+
+
 def download_clip_and_subs(video_id: str, tmp_dir: str) -> Tuple[str, Optional[str], float]:
     video_url = f"https://www.youtube.com/watch?v={video_id}"
     out_raw_mp4 = os.path.join(tmp_dir, "raw.mp4")
+    cookie_file = _prepare_cookies_file(tmp_dir)
+    cookie_args = ["--cookies", cookie_file] if cookie_file else []
 
+    # Step 1: Download ONLY the 35s video slice (no subtitles here so 429 never blocks video!)
     cmd = [
         "yt-dlp",
+        "--js-runtimes", "node",
+        *cookie_args,
         "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
         "--merge-output-format", "mp4",
         "--download-sections", "*0:00:15-0:00:50",
         "--force-keyframes-at-cuts",
-        "--write-auto-subs", "--sub-lang", "en", "--sub-format", "vtt",
         "--no-playlist",
         "-o", out_raw_mp4,
         video_url,
     ]
-    print(f"[YT-DLP] Downloading 35s highlight slice + auto-captions from {video_url}...")
+    print(f"[YT-DLP] Downloading 35s clip slice from {video_url}...")
     proc = subprocess.run(cmd, capture_output=True, text=True)
     offset_used = CLIP_START_SEC
 
-    if proc.returncode != 0 or not os.path.exists(out_raw_mp4):
+    # Step 2: If video is shorter than 50s, download first 40s cleanly (no max-filesize trap)
+    if not os.path.exists(out_raw_mp4):
         offset_used = 0.0
         fallback_cmd = [
             "yt-dlp",
-            "-f", "best[height<=720][ext=mp4]/best",
-            "--write-auto-subs", "--sub-lang", "en", "--sub-format", "vtt",
+            *cookie_args,
+            "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
+            "--merge-output-format", "mp4",
+            "--download-sections", "*0:00:00-0:00:40",
+            "--force-keyframes-at-cuts",
             "--no-playlist",
-            "--max-filesize", "60M",
             "-o", out_raw_mp4,
             video_url,
         ]
-        print("[YT-DLP] Short clip detected — downloading full clip + auto-captions...")
+        print("[YT-DLP] Trying 0:00-0:40 slice...")
         proc2 = subprocess.run(fallback_cmd, capture_output=True, text=True)
-        if proc2.returncode != 0 or not os.path.exists(out_raw_mp4):
-            raise RuntimeError(f"yt-dlp failed: {proc2.stderr[-400:]}")
+        if not os.path.exists(out_raw_mp4):
+            err_msg = (proc2.stderr or proc2.stdout or proc.stderr or proc.stdout)[-400:]
+            raise RuntimeError(f"yt-dlp failed: {err_msg}")
 
+    # Step 3: Best-effort auto-captions (if YouTube returns 429, skip captions & still upload!)
+    sub_cmd = [
+        "yt-dlp",
+        "--js-runtimes", "node",
+        *cookie_args,
+        "--skip-download",
+        "--write-auto-subs", "--sub-lang", "en", "--sub-format", "vtt",
+        "--no-playlist",
+        "-o", os.path.join(tmp_dir, "subs"),
+        video_url,
+    ]
+    subprocess.run(sub_cmd, capture_output=True, text=True)
     vtt_files = glob.glob(os.path.join(tmp_dir, "*.vtt"))
     return out_raw_mp4, (vtt_files[0] if vtt_files else None), offset_used
 
