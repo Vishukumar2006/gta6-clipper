@@ -1,8 +1,9 @@
-name: GTA 6 24x7 Autonomous Clipper (10-20 Clips/Day)
+name: GTA 6 24x7 Autonomous Clipper (Permanent Cloud)
 
 on:
   schedule:
-    - cron: '0 */1 * * *'
+    # Runs every 4 hours (6 Shorts/day cleanly on 1 YT project; change to '0 */1 * * *' when using 3-4 projects)
+    - cron: '0 */4 * * *'
   workflow_dispatch:
 
 jobs:
@@ -13,11 +14,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg
-          pip install yt-dlp requests
+          pip install -U "yt-dlp[default]" requests pillow
       - name: Run One Zero-Touch Clip & Publish Cycle
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           YT_TOKEN_POOL_JSON: ${{ secrets.YT_TOKEN_POOL_JSON }}
-        run: python3 server_24x7.py --daily-target 16 --once
+          YT_COOKIES_TXT: ${{ secrets.YT_COOKIES_TXT }}
+          MUSIC_VOLUME: '0.65'
+        run: python3 server_24x7.py --once
