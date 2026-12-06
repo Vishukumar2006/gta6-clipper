@@ -613,33 +613,40 @@ def run_live_cycle() -> int:
     if not candidates:
         raise RuntimeError("No fresh GTA 6 creator videos found right now.")
 
-    chosen = random.choice(candidates)
-    hook_text = random.choice(HOOK_TEMPLATES)
-    music_track = pick_random_audio(MUSIC_DIR)
-    sfx_track = pick_random_audio(SFX_DIR)
-    print(f"[SELECTED] Creator: {chosen['channel']} | Video: {chosen['title']} ({chosen['video_id']})")
+    random.shuffle(candidates)
+    last_err = ""
+    for chosen in candidates[:6]:
+        hook_text = random.choice(HOOK_TEMPLATES)
+        music_track = pick_random_audio(MUSIC_DIR)
+        sfx_track = pick_random_audio(SFX_DIR)
+        print(f"[SELECTED] Creator: {chosen['channel']} | Video: {chosen['title']} ({chosen['video_id']})")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                raw_mp4, vtt_path, clip_offset = download_clip_and_subs(chosen["video_id"], tmp)
+                hook_png, badge_png = create_pillow_overlays(hook_text, chosen["channel"], tmp)
+                ass_path = convert_vtt_to_viral_ass(vtt_path, os.path.join(tmp, "viral.ass"), clip_offset, CLIP_DURATION_SEC) if vtt_path else None
+                tts_file = synthesize_elevenlabs_hook(hook_text, os.path.join(tmp, "hook.mp3"))
+                final_mp4 = os.path.join(tmp, "short_9x16.mp4")
 
-    with tempfile.TemporaryDirectory() as tmp:
-        raw_mp4, vtt_path, clip_offset = download_clip_and_subs(chosen["video_id"], tmp)
-        hook_png, badge_png = create_pillow_overlays(hook_text, chosen["channel"], tmp)
-        ass_path = convert_vtt_to_viral_ass(vtt_path, os.path.join(tmp, "viral.ass"), clip_offset, CLIP_DURATION_SEC) if vtt_path else None
-        tts_file = synthesize_elevenlabs_hook(hook_text, os.path.join(tmp, "hook.mp3"))
-        final_mp4 = os.path.join(tmp, "short_9x16.mp4")
+                render_vertical_short(
+                    raw_mp4, tts_file, hook_png, badge_png, ass_path,
+                    music_track, sfx_track, hook_text, final_mp4
+                )
 
-        render_vertical_short(
-            raw_mp4, tts_file, hook_png, badge_png, ass_path,
-            music_track, sfx_track, hook_text, final_mp4
-        )
+                desc = (
+                    f"{hook_text}\n\n"
+                    f"Creator: {chosen['channel']}\n"
+                    f"Source: {chosen['title']}\n"
+                    "#GTA6 #IShowSpeed #KaiCenat #GTA6Clips #Shorts #Gaming"
+                )
+                upload_youtube_short(final_mp4, chosen["title"], desc, token_pool)
+                save_uploaded_id(chosen["video_id"])
+            return 0
+        except Exception as exc:
+            last_err = str(exc)
+            print(f"[SKIP] Video {chosen['video_id']} failed ({last_err[:180]}) — trying next candidate...")
 
-        desc = (
-            f"{hook_text}\n\n"
-            f"Creator: {chosen['channel']}\n"
-            f"Source: {chosen['title']}\n"
-            "#GTA6 #IShowSpeed #KaiCenat #GTA6Clips #Shorts #Gaming"
-        )
-        upload_youtube_short(final_mp4, chosen["title"], desc, token_pool)
-        save_uploaded_id(chosen["video_id"])
-    return 0
+    raise RuntimeError(f"All attempted GTA 6 candidates failed. Last error: {last_err}")
 
 
 def run_self_test() -> int:
