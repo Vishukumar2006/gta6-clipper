@@ -178,6 +178,50 @@ def get_media_duration(path: str) -> float:
         return 30.0
 
 
+def fetch_pixabay_clips(keywords: List[str], tmp_dir: str, max_clips: int = 5) -> List[str]:
+    """Downloads free copyright-free HD stock videos from Pixabay API (works for both 9:16 & 16:9)."""
+    api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if not api_key:
+        return []
+
+    downloaded: List[str] = []
+    for idx, kw in enumerate(keywords[:max_clips]):
+        try:
+            resp = requests.get(
+                "https://pixabay.com/api/videos/",
+                params={"key": api_key, "q": kw, "per_page": 6, "safesearch": "true"},
+                timeout=20,
+            )
+            if resp.status_code != 200:
+                continue
+            hits = resp.json().get("hits") or []
+            if not hits:
+                continue
+            chosen = random.choice(hits)
+            vids = chosen.get("videos") or {}
+            video_url = (
+                (vids.get("medium") or {}).get("url")
+                or (vids.get("large") or {}).get("url")
+                or (vids.get("small") or {}).get("url")
+            )
+            if not video_url:
+                continue
+            dl_path = os.path.join(tmp_dir, f"pixabay_{idx}.mp4")
+            with requests.get(video_url, stream=True, timeout=60) as r:
+                r.raise_for_status()
+                with open(dl_path, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=65536):
+                        if chunk:
+                            f.write(chunk)
+            if os.path.exists(dl_path) and os.path.getsize(dl_path) > 50000:
+                downloaded.append(dl_path)
+                print(f"[STOCK] Downloaded Pixabay HD clip #{len(downloaded)} for '{kw}'.")
+        except Exception as exc:
+            print(f"[STOCK WARN] Pixabay skip for '{kw}': {exc}")
+
+    return downloaded
+
+
 def fetch_pexels_clips(keywords: List[str], mode: str, tmp_dir: str, max_clips: int = 5) -> List[str]:
     """Downloads free copyright-free HD stock videos from Pexels API (landscape or portrait)."""
     api_key = os.environ.get("PEXELS_API_KEY", "").strip()
@@ -450,7 +494,11 @@ def run_factory(mode: str, niche: str) -> int:
         if mode == "short":
             dur = min(dur, 58.0)
 
-        stock_clips = fetch_pexels_clips(plan.get("keywords") or [niche], mode, tmp, max_clips=4 if mode == "short" else 7)
+        clip_count = 4 if mode == "short" else 7
+        kws = plan.get("keywords") or [niche]
+        stock_clips = fetch_pixabay_clips(kws, tmp, max_clips=clip_count)
+        if not stock_clips:
+            stock_clips = fetch_pexels_clips(kws, mode, tmp, max_clips=clip_count)
         if stock_clips:
             base_vid = stitch_stock_clips(stock_clips, mode, dur, tmp)
         else:
