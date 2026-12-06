@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 GTA 6 24/7 Pro-Edited Creator Auto-Clipper
-(Random 65% Music + Hook SFX + Visual FX + Pillow Neon UI + Viral Auto-Captions)
+(Random 60% Music + Hook SFX + Visual FX + Pillow Neon UI + Viral Auto-Captions)
 ================================================================================
 Optimized for Android Termux & Low-Spec PCs:
   1. Discovers GTA 6 clips & stream slices from 26 global + Indian creators (0 API quota).
@@ -41,8 +41,8 @@ MUSIC_DIR = os.path.join(BASE_DIR, "music")
 SFX_DIR = os.path.join(BASE_DIR, "sfx")
 UPLOADED_DB_FILE = os.path.join(BASE_DIR, "uploaded_ids.txt")
 
-# Audio mix levels (65% background music by default; override via MUSIC_VOLUME env var)
-MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.65"))
+# Audio mix levels (60% background music by default; override via MUSIC_VOLUME env var)
+MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.60"))
 SFX_VOLUME = float(os.environ.get("SFX_VOLUME", "0.85"))
 
 CREATOR_QUERIES = [
@@ -306,7 +306,7 @@ def discover_creator_gta6_videos(queries: List[str], uploaded_ids: Set[str]) -> 
             if not is_gta6_video(title):
                 continue
             seen.add(vid)
-            candidates.append({"video_id": vid, "title": title, "channel": channel})
+            candidates.append({"video_id": vid, "title": title, "channel": channel, "is_live": data.get("live_status") == "is_live"})
 
     return candidates
 
@@ -322,13 +322,33 @@ def _prepare_cookies_file(tmp_dir: str) -> Optional[str]:
     return cookie_path
 
 
-def download_clip_and_subs(video_id: str, tmp_dir: str) -> Tuple[str, Optional[str], float]:
+def download_clip_and_subs(video_id: str, tmp_dir: str, is_live: bool = False) -> Tuple[str, Optional[str], float]:
     video_url = f"https://www.youtube.com/watch?v={video_id}"
     out_raw_mp4 = os.path.join(tmp_dir, "raw.mp4")
     cookie_file = _prepare_cookies_file(tmp_dir)
     cookie_args = ["--cookies", cookie_file] if cookie_file else []
 
-    # Step 1: Download ONLY the 35s video slice (no subtitles here so 429 never blocks video!)
+    # Ongoing live stream path: grab exactly 35s of live broadcast cleanly without hanging
+    if is_live:
+        print(f"[LIVE-CAPTURE] Ongoing livestream detected! Grabbing 35s live clip from {video_url}...")
+        url_cmd = [
+            "yt-dlp", "--js-runtimes", "node", *cookie_args,
+            "-f", "best[height<=720]/best", "-g", video_url,
+        ]
+        url_proc = subprocess.run(url_cmd, capture_output=True, text=True, timeout=30)
+        stream_urls = [u.strip() for u in url_proc.stdout.splitlines() if u.strip().startswith("http")]
+        if not stream_urls:
+            raise RuntimeError(f"Could not resolve live stream URL: {(url_proc.stderr or url_proc.stdout)[-300:]}")
+        live_ff = [
+            "ffmpeg", "-y", "-i", stream_urls[0], "-t", str(int(CLIP_DURATION_SEC)),
+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", out_raw_mp4,
+        ]
+        subprocess.run(live_ff, capture_output=True, text=True, timeout=75)
+        if not os.path.exists(out_raw_mp4) or os.path.getsize(out_raw_mp4) < 50000:
+            raise RuntimeError("Live stream 35s capture failed or returned empty file.")
+        return out_raw_mp4, None, 0.0
+
+    # Standard VOD / video path: download ONLY the 35s slice (isolated from subtitle 429s)
     cmd = [
         "yt-dlp",
         "--js-runtimes", "node",
@@ -342,14 +362,14 @@ def download_clip_and_subs(video_id: str, tmp_dir: str) -> Tuple[str, Optional[s
         video_url,
     ]
     print(f"[YT-DLP] Downloading 35s clip slice from {video_url}...")
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
     offset_used = CLIP_START_SEC
 
-    # Step 2: If video is shorter than 50s, download first 40s cleanly (no max-filesize trap)
     if not os.path.exists(out_raw_mp4):
         offset_used = 0.0
         fallback_cmd = [
             "yt-dlp",
+            "--js-runtimes", "node",
             *cookie_args,
             "-f", "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
             "--merge-output-format", "mp4",
@@ -360,12 +380,11 @@ def download_clip_and_subs(video_id: str, tmp_dir: str) -> Tuple[str, Optional[s
             video_url,
         ]
         print("[YT-DLP] Trying 0:00-0:40 slice...")
-        proc2 = subprocess.run(fallback_cmd, capture_output=True, text=True)
+        proc2 = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=90)
         if not os.path.exists(out_raw_mp4):
             err_msg = (proc2.stderr or proc2.stdout or proc.stderr or proc.stdout)[-400:]
             raise RuntimeError(f"yt-dlp failed: {err_msg}")
 
-    # Step 3: Best-effort auto-captions (if YouTube returns 429, skip captions & still upload!)
     sub_cmd = [
         "yt-dlp",
         "--js-runtimes", "node",
@@ -376,7 +395,7 @@ def download_clip_and_subs(video_id: str, tmp_dir: str) -> Tuple[str, Optional[s
         "-o", os.path.join(tmp_dir, "subs"),
         video_url,
     ]
-    subprocess.run(sub_cmd, capture_output=True, text=True)
+    subprocess.run(sub_cmd, capture_output=True, text=True, timeout=25)
     vtt_files = glob.glob(os.path.join(tmp_dir, "*.vtt"))
     return out_raw_mp4, (vtt_files[0] if vtt_files else None), offset_used
 
@@ -510,7 +529,7 @@ def render_vertical_short(
         out_mp4,
     ])
     print("[FFMPEG] Rendering pro 9:16 Short (Flash + Vignette + Color Pop + 65% Music + Captions)...")
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
     if proc.returncode != 0 or not os.path.exists(out_mp4):
         raise RuntimeError(f"FFmpeg render failed: {proc.stderr[-500:]}")
     print(f"[FFMPEG] Rendered {out_mp4} ({os.path.getsize(out_mp4) // 1024} KB).")
@@ -622,7 +641,7 @@ def run_live_cycle() -> int:
         print(f"[SELECTED] Creator: {chosen['channel']} | Video: {chosen['title']} ({chosen['video_id']})")
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                raw_mp4, vtt_path, clip_offset = download_clip_and_subs(chosen["video_id"], tmp)
+                raw_mp4, vtt_path, clip_offset = download_clip_and_subs(chosen["video_id"], tmp, is_live=bool(chosen.get("is_live")))
                 hook_png, badge_png = create_pillow_overlays(hook_text, chosen["channel"], tmp)
                 ass_path = convert_vtt_to_viral_ass(vtt_path, os.path.join(tmp, "viral.ass"), clip_offset, CLIP_DURATION_SEC) if vtt_path else None
                 tts_file = synthesize_elevenlabs_hook(hook_text, os.path.join(tmp, "hook.mp3"))
@@ -640,7 +659,8 @@ def run_live_cycle() -> int:
                     "#GTA6 #IShowSpeed #KaiCenat #GTA6Clips #Shorts #Gaming"
                 )
                 upload_youtube_short(final_mp4, chosen["title"], desc, token_pool)
-                save_uploaded_id(chosen["video_id"])
+                if not chosen.get("is_live"):
+                    save_uploaded_id(chosen["video_id"])
             return 0
         except Exception as exc:
             last_err = str(exc)
@@ -691,6 +711,8 @@ def run_self_test() -> int:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description="GTA 6 24/7 Pro-Edited Creator Auto-Clipper")
     parser.add_argument("--daily-target", type=int, default=16, help="Daily Shorts target")
     parser.add_argument("--once", action="store_true", help="Run one live clip & upload cycle")
