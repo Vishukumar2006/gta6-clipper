@@ -33,7 +33,7 @@ jobs:
       - name: Generate & Auto-Upload Video to YouTube
         env:
           YT_TOKEN_POOL_JSON: ${{ secrets.YT_TOKEN_POOL_JSON }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MUSIC_VOLUME: '0.22'
         run: |
