@@ -3,7 +3,21 @@
 100% Free GitHub Cloud US Streamer Clipper v4.2 (Clean No-Subtitle Shorts + Safe-Hook + Gemini 3.5/3.8)
 =======================================================================================================
 Pulls REAL viral clips from 24 famous American streamers on Twitch (zero YouTube bot-blocks, zero stock
-footage, zero AI voiceover, zero burned-in yellow subtitles) and optimizes every upload for US audiences.
+footage, zero AI voiceover, zero burned-in yellow subtitles) and optimizes every upload for US audiences:
+
+  SHORTS (--mode short, 9:16 1080x1920):
+    - Pure white (#FFFFFF) canvas
+    - Top-left:  Dark rounded pill badge "Bundleclips01"
+    - Top-right: Red rounded pill badge "Like / Comment / Subscribe"
+    - No Kick overlay / no bottom black bar / NO yellow subtitles
+    - Bold black centered viral US headline (via Gemini 3.5/3.8 + auto-discovery) directly above
+      the uncropped edge-to-edge 16:9 HD streamer clip with loudness-normalized real streamer audio
+    - Background Whisper transcription used ONLY for NSFW/first-7s profanity safety filtering and
+      accurate AI viral titles (never burned onto the video)
+
+  LONG VIDEOS (--mode long, 16:9 1920x1080):
+    - Stitches top 8-12 weekly viral clips from famous American streamers into a 6-10 min compilation
+    - Clean corner credit tag per streamer + loudness-normalized audio
 """
 
 from __future__ import annotations
@@ -85,6 +99,9 @@ HOOK_PROFANITY_RE = re.compile(
 )
 
 
+# ---------------------------------------------------------------------------
+# Duplicate Tracking (posted_clips.json)
+# ---------------------------------------------------------------------------
 def load_posted_ids() -> set:
     if not os.path.exists(POSTED_DB_PATH):
         return set()
@@ -104,6 +121,9 @@ def save_posted_ids(ids: set) -> None:
         json.dump(trimmed, f, indent=2)
 
 
+# ---------------------------------------------------------------------------
+# Safety & Media Helpers
+# ---------------------------------------------------------------------------
 def is_clip_safe(title: str, full_transcript: str = "", hook_transcript: str = "") -> Tuple[bool, str]:
     m = NSFW_BLOCK_RE.search(title or "")
     if m:
@@ -145,6 +165,9 @@ def _strip_emojis(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
+# ---------------------------------------------------------------------------
+# Twitch Viral Clip Discovery & Download (Zero YouTube Bot-Blocks)
+# ---------------------------------------------------------------------------
 def fetch_streamer_clips(login: str, time_range: str = "24hr", limit: int = 12) -> List[Dict[str, Any]]:
     url = f"https://www.twitch.tv/{login}/clips?filter=clips&range={time_range}"
     cmd = [
@@ -276,8 +299,15 @@ def download_twitch_clip(clip_url: str, out_path: str) -> Optional[str]:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Background Audio Transcription (for Safety Filter & Gemini AI Titles ONLY)
+# ---------------------------------------------------------------------------
 def transcribe_clip_audio(mp4_path: str, tmp_dir: str) -> Tuple[str, str]:
-    """Transcribes speech in background for safety filter & AI titles only (never burned on video)."""
+    """
+    Transcribes streamer voice in the background for NSFW safety checks and AI titles.
+    Never burns subtitles onto the video.
+    Returns: (full_transcript, first_7s_hook_transcript)
+    """
     if not HAS_WHISPER:
         return "", ""
 
@@ -310,6 +340,9 @@ def transcribe_clip_audio(mp4_path: str, tmp_dir: str) -> Tuple[str, str]:
         return "", ""
 
 
+# ---------------------------------------------------------------------------
+# US-Audience Viral Metadata via Gemini 3.5/3.8 + Auto-Discovery
+# ---------------------------------------------------------------------------
 def _extract_json_block(text: str) -> Dict[str, Any]:
     text = text.strip()
     if text.startswith("```"):
@@ -355,7 +388,7 @@ def build_viral_metadata(
 
         models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
         try:
-            mresp = requests.get(f"[https://generativelanguage.googleapis.com/v1beta/models?key=](https://generativelanguage.googleapis.com/v1beta/models?key=){api_key}", timeout=15)
+            mresp = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}", timeout=15)
             if mresp.status_code == 200:
                 for m in mresp.json().get("models", []):
                     name = str(m.get("name", "")).replace("models/", "")
@@ -366,7 +399,7 @@ def build_viral_metadata(
             pass
 
         for model_name in models_to_try:
-            url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model_name}:generateContent?key={api_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
             try:
                 resp = requests.post(
                     url,
@@ -428,6 +461,9 @@ def build_viral_metadata(
     }
 
 
+# ---------------------------------------------------------------------------
+# White-Frame Bundleclips01 Short Template (1080x1920, NO Kick Bar, NO Subtitles)
+# ---------------------------------------------------------------------------
 def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     out_png = os.path.join(tmp_dir, "white_frame_bg.png")
     W, H = 1080, 1920
@@ -441,6 +477,7 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     img = Image.new("RGB", (W, H), (255, 255, 255))
     draw = ImageDraw.Draw(img)
 
+    # Top-left channel badge ("Bundleclips01")
     badge_font = _load_font(34, bold=True)
     left_txt = _strip_emojis(CHANNEL_NAME) or "Bundleclips01"
     lb = draw.textbbox((0, 0), left_txt, font=badge_font)
@@ -454,6 +491,7 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     )
     draw.text((lx0 + pad_x, ly0 + pad_y - 2), left_txt, font=badge_font, fill=(255, 255, 255))
 
+    # Top-right CTA pill ("Like / Comment / Subscribe")
     cta_font = _load_font(30, bold=True)
     right_txt = _strip_emojis(TOP_RIGHT_CTA) or "Like / Comment / Subscribe"
     rb = draw.textbbox((0, 0), right_txt, font=cta_font)
@@ -469,6 +507,7 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     )
     draw.text((rx0 + rpad_x, ry0 + rpad_y - 2), right_txt, font=cta_font, fill=(255, 255, 255))
 
+    # Bold black centered headline directly above the 16:9 frame (video starts at y=600)
     clean_hl = _strip_emojis(headline)
     wrapped = textwrap.wrap(clean_hl, width=25)[:3]
     hl_font = _load_font(56 if len(wrapped) <= 2 else 48, bold=True)
@@ -490,6 +529,9 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     return out_png
 
 
+# ---------------------------------------------------------------------------
+# FFmpeg Rendering (Clean Short 9:16 White-Frame & Long 16:9 Compilation)
+# ---------------------------------------------------------------------------
 def render_short_white_frame(
     raw_clip_mp4: str,
     white_frame_png: str,
@@ -568,6 +610,9 @@ def render_long_compilation(
     return out_mp4
 
 
+# ---------------------------------------------------------------------------
+# YouTube Official Data API v3 Uploader (US Audience Metadata)
+# ---------------------------------------------------------------------------
 def load_token_pool() -> List[Dict[str, str]]:
     raw = os.environ.get("YT_TOKEN_POOL_JSON", "").strip()
     if not raw:
@@ -616,7 +661,7 @@ def upload_to_youtube(
     for idx, cred in enumerate(token_pool):
         try:
             tok_resp = requests.post(
-                "[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)",
+                "https://oauth2.googleapis.com/token",
                 data={
                     "client_id": cred["client_id"],
                     "client_secret": cred["client_secret"],
@@ -630,7 +675,7 @@ def upload_to_youtube(
                 continue
             access_token = tok_resp.json()["access_token"]
             up_resp = requests.post(
-                "[https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status](https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status)",
+                "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status",
                 headers={
                     "Authorization": f"Bearer {access_token}",
                     "Content-Type": f"multipart/related; boundary={boundary}",
@@ -640,7 +685,7 @@ def upload_to_youtube(
             )
             if up_resp.status_code in (200, 201):
                 vid_id = up_resp.json().get("id", "unknown")
-                url = f"[https://youtube.com/shorts/](https://youtube.com/shorts/){vid_id}" if mode == "short" else f"[https://www.youtube.com/watch?v=](https://www.youtube.com/watch?v=){vid_id}"
+                url = f"https://youtube.com/shorts/{vid_id}" if mode == "short" else f"https://www.youtube.com/watch?v={vid_id}"
                 print(f"[UPLOAD SUCCESS] Posted {mode.upper()} video! URL: {url}")
                 return vid_id
             last_err = f"Project #{idx+1} HTTP {up_resp.status_code}: {up_resp.text[:300]}"
@@ -649,6 +694,9 @@ def upload_to_youtube(
     raise RuntimeError(f"YouTube upload failed across all projects. Last error: {last_err}")
 
 
+# ---------------------------------------------------------------------------
+# Main Pipeline
+# ---------------------------------------------------------------------------
 def run_factory(mode: str, streamer_override: Optional[str] = None) -> int:
     token_pool = load_token_pool()
     posted_ids = load_posted_ids()
