@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
 """
-100% Free GitHub Cloud YouTube Video Factory v3.0 (Viral White-Frame Clip Template + 16:9 Long)
-===============================================================================================
-Replicates the exact viral white-frame Shorts layout:
-  - Pure white 9:16 canvas (1080x1920)
-  - Bold black centered headline directly above the 16:9 frame
-  - Tack-sharp edge-to-edge 16:9 HD video centered in the middle (fast 3.2s cuts)
-  - Crisp yellow captions with black outline at the bottom of the 16:9 frame
-  - Sleek black channel bar directly underneath with vibrant brand badge + channel tag
-And keeps full-bleed 16:9 cinema mode for --mode long!
+100% Free GitHub Cloud US Streamer Clipper v4.0 (Real Viral Clips + White-Frame Shorts + 16:9 Compilations)
+===========================================================================================================
+Pulls REAL viral clips from famous American streamers on Twitch (zero YouTube bot-blocks, zero stock footage,
+zero robotic AI voiceover) and renders them for US audiences:
+
+  SHORTS (--mode short, 9:16 1080x1920):
+    - Pure white (#FFFFFF) canvas
+    - Top-left:  Dark rounded pill badge "Bundleclips01"
+    - Top-right: Red rounded pill badge "Like / Comment / Subscribe"
+    - No Kick overlay / no bottom black bar
+    - Bold black centered viral headline directly above the uncropped 16:9 HD streamer clip
+    - Real streamer audio (loudness-normalized) + synced yellow captions via faster-whisper
+
+  LONG VIDEOS (--mode long, 16:9 1920x1080):
+    - Stitches top 8-12 weekly viral clips from famous American streamers into a 6-10 min compilation
+    - Clean corner credit tag per streamer + loudness-normalized audio
+
+  DUPLICATE PREVENTION:
+    - Saves uploaded Twitch clip IDs to posted_clips.json (auto-committed by GitHub Actions, which
+      also keeps the repo active so GitHub never auto-pauses the 60-day cron schedule).
 """
 
 from __future__ import annotations
+
 import argparse
-import asyncio
 import json
 import os
 import random
@@ -27,117 +38,236 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 try:
-    import edge_tts
-    HAS_EDGE_TTS = True
-except ImportError:
-    HAS_EDGE_TTS = False
-
-try:
     from PIL import Image, ImageDraw, ImageFont
     HAS_PILLOW = True
 except ImportError:
     HAS_PILLOW = False
 
+try:
+    from faster_whisper import WhisperModel
+    HAS_WHISPER = True
+except ImportError:
+    HAS_WHISPER = False
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-MUSIC_DIR = os.path.join(BASE_DIR, "music")
-AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".aac")
+POSTED_DB_PATH = os.path.join(BASE_DIR, "posted_clips.json")
 
-DEFAULT_NICHE = os.environ.get("VIDEO_NICHE", "GTA 6 Secrets and Open World Facts")
-DEFAULT_VOICE = os.environ.get("TTS_VOICE", "en-US-ChristopherNeural")
-VOICE_RATE = os.environ.get("TTS_RATE", "+12%")
-MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.22"))
-BRAND_BADGE = os.environ.get("BRAND_BADGE", "CLIPS")
-CHANNEL_BAR_TEXT = os.environ.get("CHANNEL_BAR_TEXT", "SUBSCRIBE FOR DAILY CLIPS")
+CHANNEL_NAME = os.environ.get("CHANNEL_NAME", "Bundleclips01")
+TOP_RIGHT_CTA = os.environ.get("TOP_RIGHT_CTA", "Like / Comment / Subscribe")
 
-
-def pick_random_music() -> Optional[str]:
-    if not os.path.isdir(MUSIC_DIR):
-        return None
-    files = [
-        os.path.join(MUSIC_DIR, f)
-        for f in os.listdir(MUSIC_DIR)
-        if f.lower().endswith(AUDIO_EXTS) and os.path.isfile(os.path.join(MUSIC_DIR, f))
-    ]
-    return random.choice(files) if files else None
-
-
-def generate_script_and_metadata(niche: str, mode: str) -> Dict[str, Any]:
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    is_short = (mode == "short")
-    word_target = "90 to 115 words (about 36 seconds)" if is_short else "550 to 750 words (about 4 minutes)"
-
-    if api_key:
-        prompt = (
-            f"You are a viral YouTube scriptwriter for the niche: '{niche}'. "
-            f"Write ONE original, punchy, high-retention {'YouTube Short' if is_short else 'long-form YouTube video'} "
-            f"of {word_target}. Start with a killer 3-second curiosity hook. "
-            "Return ONLY valid JSON with keys: "
-            '"title" (clickable headline under 58 chars — displayed cleanly above the video), '
-            '"hook" (short 5-word hook), '
-            '"script" (plain spoken narration text only, no stage directions, no emojis, no markdown), '
-            '"keywords" (list of 8 vivid 2-word Pixabay stock video search terms), '
-            '"tags" (list of 6 YouTube tags).'
-        )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-        try:
-            resp = requests.post(
-                url,
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json"},
-                },
-                timeout=45,
-            )
-            if resp.status_code == 200:
-                text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(text)
-                if parsed.get("script") and parsed.get("title"):
-                    print(f"[AI-SCRIPT] Generated original {mode} script via Gemini: {parsed['title']}")
-                    return parsed
-        except Exception as exc:
-            print(f"[AI-SCRIPT WARN] Gemini API fallback triggered: {exc}")
-
-    if is_short:
-        return {
-            "title": f"Hidden Details You Missed in {niche[:28]}",
-            "hook": "99% OF PLAYERS MISSED THIS",
-            "script": (
-                f"Stop scrolling, because almost nobody caught this insane detail in {niche}. "
-                "When you look closely at modern open-world engines, every street corner is running a live simulation. "
-                "Background characters follow full schedules, weather shifts in real time, and tiny decisions trigger massive chain reactions minutes later. "
-                "That hidden depth is what turns a good game into a generational classic. "
-                "Subscribe for daily breakdowns and comment which detail surprised you most."
-            ),
-            "keywords": ["miami beach", "neon city", "sports car", "night street", "ocean sunset", "gaming setup", "city skyline", "highway night"],
-            "tags": ["Shorts", "Gaming", "GTA6", "Facts", "Viral", "YouTubeShorts"],
-        }
-    return {
-        "title": f"Inside the Hidden Systems of {niche[:38]}",
-        "hook": "THE SECRET ENGINE BEHIND IT ALL",
-        "script": (
-            f"Welcome back. Today we are going deep inside the hidden mechanics behind {niche}. "
-            "Most viewers only see the surface, but the real magic happens behind the scenes. "
-            "First, let us look at world scale and immersion. Top studios spend years crafting living environments that react to every single move you make. "
-            "Instead of static scripts, dynamic systems adapt lighting, physics, and character behavior in real time. "
-            "Second, pacing and storytelling keep viewers locked in from the first three seconds all the way to the finale. "
-            "Subscribe so you never miss the next deep dive, and tell us in the comments what topic we should break down next."
-        ),
-        "keywords": ["miami skyline", "neon city", "sports car", "night highway", "ocean sunset", "futuristic city", "gaming monitor", "palm trees"],
-        "tags": ["DeepDive", "Explained", "Documentary", "Gaming", "Facts", "YouTube"],
-    }
+# Top Famous American Streamers (Twitch login -> Display Name)
+US_STREAMERS: Dict[str, str] = {
+    "kaicenat": "Kai Cenat",
+    "ishowspeed": "IShowSpeed",
+    "caseoh_": "CaseOh",
+    "jynxzi": "Jynxzi",
+    "plaqueboymax": "Plaqueboymax",
+    "agent00": "Agent 00",
+    "dukedennis": "Duke Dennis",
+    "fanum": "Fanum",
+    "thesketchreal": "Sketch",
+    "jasontheween": "JasonTheWeen",
+    "lacy": "Lacy",
+    "clix": "Clix",
+    "stableronaldo": "StableRonaldo",
+    "extraemily": "ExtraEmily",
+    "xqc": "xQc",
+    "hasanabi": "HasanAbi",
+    "zackrawrr": "Asmongold",
+    "ludwig": "Ludwig",
+    "pokimane": "Pokimane",
+    "valkyrae": "Valkyrae",
+    "ninja": "Ninja",
+    "timthetatman": "TimTheTatman",
+    "shroud": "Shroud",
+    "nickmercs": "Nickmercs",
+}
 
 
+# ---------------------------------------------------------------------------
+# Duplicate Tracking (posted_clips.json)
+# ---------------------------------------------------------------------------
+def load_posted_ids() -> set:
+    if not os.path.exists(POSTED_DB_PATH):
+        return set()
+    try:
+        with open(POSTED_DB_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return set(str(x) for x in data)
+    except Exception:
+        pass
+    return set()
+
+
+def save_posted_ids(ids: set) -> None:
+    # Keep latest 2,000 clip IDs so file stays tiny
+    trimmed = sorted(ids)[-2000:]
+    with open(POSTED_DB_PATH, "w", encoding="utf-8") as f:
+        json.dump(trimmed, f, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# Media Helpers
+# ---------------------------------------------------------------------------
 def get_media_duration(path: str) -> float:
     proc = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path],
         capture_output=True, text=True, timeout=15,
     )
     try:
-        return max(3.0, float(proc.stdout.strip()))
+        return max(1.0, float(proc.stdout.strip()))
     except ValueError:
         return 30.0
 
 
+def _load_font(size: int, bold: bool = True) -> Any:
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
+def _strip_emojis(text: str) -> str:
+    # Pillow DejaVuSans cannot render color emojis cleanly; strip non-BMP chars for on-screen PNG text
+    cleaned = "".join(ch for ch in text if ord(ch) <= 0xFFFF and (ch.isprintable() or ch == " "))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+# ---------------------------------------------------------------------------
+# Twitch Viral Clip Discovery & Download (Zero YouTube Bot-Blocks)
+# ---------------------------------------------------------------------------
+def fetch_streamer_clips(login: str, time_range: str = "24hr", limit: int = 12) -> List[Dict[str, Any]]:
+    url = f"https://www.twitch.tv/{login}/clips?filter=clips&range={time_range}"
+    cmd = [
+        "yt-dlp",
+        "--flat-playlist",
+        "--dump-json",
+        "--no-warnings",
+        "--playlist-end", str(limit),
+        url,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        if proc.returncode != 0:
+            return []
+        clips: List[Dict[str, Any]] = []
+        display_name = US_STREAMERS.get(login.lower(), login)
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            clip_id = str(item.get("id") or item.get("url") or "").strip()
+            clip_url = item.get("url") or item.get("webpage_url") or ""
+            if clip_url and not clip_url.startswith("http"):
+                clip_url = f"https://clips.twitch.tv/{clip_url}"
+            if not clip_id or not clip_url:
+                continue
+            dur = float(item.get("duration") or 0)
+            views = int(item.get("view_count") or 0)
+            clips.append({
+                "id": clip_id,
+                "url": clip_url,
+                "title": str(item.get("title") or f"{display_name} Crazy Moment").strip(),
+                "duration": dur,
+                "views": views,
+                "streamer_login": login,
+                "streamer_name": display_name,
+            })
+        return clips
+    except Exception as exc:
+        print(f"[TWITCH WARN] Failed listing clips for {login} ({time_range}): {exc}")
+        return []
+
+
+def pick_viral_clips(
+    mode: str,
+    posted_ids: set,
+    streamer_override: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    if streamer_override:
+        logins = [s.strip().lower() for s in streamer_override.split(",") if s.strip()]
+    else:
+        all_logins = list(US_STREAMERS.keys())
+        random.shuffle(all_logins)
+        # Sample 5 streamers for a Short, 12 streamers for a Long compilation
+        logins = all_logins[:6] if mode == "short" else all_logins[:14]
+
+    candidates: List[Dict[str, Any]] = []
+    ranges = ["24hr", "7d"] if mode == "short" else ["7d", "30d"]
+
+    for time_range in ranges:
+        for login in logins:
+            fetched = fetch_streamer_clips(login, time_range=time_range, limit=10)
+            for c in fetched:
+                if c["id"] in posted_ids:
+                    continue
+                # Duration filter: Shorts 15-59s, Long clips 15-60s (allow 0 if flat-playlist omitted duration)
+                if c["duration"] > 0 and not (15.0 <= c["duration"] <= 59.5):
+                    continue
+                candidates.append(c)
+        if (mode == "short" and len(candidates) >= 3) or (mode == "long" and len(candidates) >= 10):
+            break
+
+    # Deduplicate by clip ID and sort by views descending
+    seen = set()
+    unique: List[Dict[str, Any]] = []
+    for c in sorted(candidates, key=lambda x: x["views"], reverse=True):
+        if c["id"] not in seen:
+            seen.add(c["id"])
+            unique.append(c)
+
+    if mode == "short":
+        # Pick from top 3 highest-viewed clips so we get viral energy with variety
+        top_pool = unique[:3]
+        return [random.choice(top_pool)] if top_pool else []
+
+    # Long compilation: pick up to 12 clips, max 2 per streamer for great variety
+    selected: List[Dict[str, Any]] = []
+    per_streamer: Dict[str, int] = {}
+    for c in unique:
+        cnt = per_streamer.get(c["streamer_login"], 0)
+        if cnt >= 2:
+            continue
+        selected.append(c)
+        per_streamer[c["streamer_login"]] = cnt + 1
+        if len(selected) >= 12:
+            break
+    return selected
+
+
+def download_twitch_clip(clip_url: str, out_path: str) -> Optional[str]:
+    cmd = [
+        "yt-dlp",
+        "--no-warnings",
+        "--no-playlist",
+        "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+        "--merge-output-format", "mp4",
+        "-o", out_path,
+        clip_url,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if proc.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 50_000:
+            return out_path
+        print(f"[DOWNLOAD WARN] yt-dlp failed for {clip_url}: {proc.stderr[-300:]}")
+    except Exception as exc:
+        print(f"[DOWNLOAD WARN] Exception downloading {clip_url}: {exc}")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Real-Voice Auto-Captions via faster-whisper (tiny.en CPU)
+# ---------------------------------------------------------------------------
 def _sec_to_ass_time(sec: float) -> str:
     sec = max(0.0, sec)
     h = int(sec // 3600)
@@ -146,288 +276,259 @@ def _sec_to_ass_time(sec: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
-def _srt_ts_to_sec(ts: str) -> float:
-    ts = ts.replace(",", ".").strip()
-    parts = ts.split(":")
-    if len(parts) == 3:
-        return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
-    if len(parts) == 2:
-        return int(parts[0]) * 60 + float(parts[1])
-    return 0.0
+def transcribe_clip_to_ass(mp4_path: str, out_ass_path: str, tmp_dir: str) -> Tuple[Optional[str], str]:
+    """Extracts streamer voice and builds synced yellow .ASS captions + plain transcript text."""
+    if not HAS_WHISPER:
+        print("[CAPTIONS] faster-whisper not installed; skipping auto-captions.")
+        return None, ""
 
+    wav_path = os.path.join(tmp_dir, "clip_audio.wav")
+    proc = subprocess.run(
+        ["ffmpeg", "-y", "-i", mp4_path, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", wav_path],
+        capture_output=True, text=True, timeout=45,
+    )
+    if proc.returncode != 0 or not os.path.exists(wav_path):
+        return None, ""
 
-def convert_srt_to_template_ass(srt_path: str, out_ass_path: str, mode: str) -> Optional[str]:
-    """Builds crisp yellow captions with black outline positioned cleanly inside the bottom of the 16:9 frame."""
-    if not os.path.exists(srt_path):
-        return None
-    raw = open(srt_path, "r", encoding="utf-8", errors="ignore").read()
-    time_re = re.compile(r"(\d{1,2}:\d{2}:\d{2}[,\.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,\.]\d{3})")
+    try:
+        print("[CAPTIONS] Transcribing real streamer audio with faster-whisper (tiny.en)...")
+        model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(wav_path, word_timestamps=True, vad_filter=True)
 
-    bursts: List[Tuple[float, float, str]] = []
-    for block in re.split(r"\r?\n\r?\n", raw.strip()):
-        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
-        m = None
-        text_parts: List[str] = []
-        for ln in lines:
-            if m is None:
-                m = time_re.search(ln)
-            else:
-                cleaned = re.sub(r"<[^>]+>", "", ln).strip()
-                if cleaned:
-                    text_parts.append(cleaned)
-        if not m or not text_parts:
-            continue
-        t0 = _srt_ts_to_sec(m.group(1))
-        t1 = _srt_ts_to_sec(m.group(2))
-        words = " ".join(text_parts).split()
-        if not words or t1 <= t0:
-            continue
+        words_all: List[Tuple[float, float, str]] = []
+        transcript_parts: List[str] = []
+        for seg in segments:
+            if seg.text:
+                transcript_parts.append(seg.text.strip())
+            if seg.words:
+                for w in seg.words:
+                    tok = w.word.strip()
+                    if tok:
+                        words_all.append((float(w.start), float(w.end), tok))
+            elif seg.text and seg.text.strip():
+                words_all.append((float(seg.start), float(seg.end), seg.text.strip()))
 
-        chunk_size = 4 if mode == "short" else 6
-        chunks = [words[i:i + chunk_size] for i in range(0, len(words), chunk_size)]
-        step = max(0.25, (t1 - t0) / max(1, len(chunks)))
-        for idx, ch in enumerate(chunks):
-            c0 = t0 + idx * step
-            c1 = min(t1, c0 + step)
-            phrase = " ".join(ch).replace("{", "").replace("}", "")
-            bursts.append((c0, c1, phrase))
+        full_transcript = " ".join(transcript_parts).strip()
+        if not words_all:
+            return None, full_transcript
 
-    if not bursts:
-        return None
+        # Group into punchy 3-4 word bursts
+        bursts: List[Tuple[float, float, str]] = []
+        chunk_size = 4
+        for i in range(0, len(words_all), chunk_size):
+            grp = words_all[i:i + chunk_size]
+            t0 = grp[0][0]
+            t1 = max(t0 + 0.35, grp[-1][1])
+            phrase = " ".join(x[2] for x in grp).replace("{", "").replace("}", "").strip()
+            if phrase:
+                bursts.append((t0, t1, phrase))
 
-    # In White-Frame Short template (1080x1920), 16:9 video sits at y=600..1208 -> MarginV=735 places captions cleanly inside bottom of video!
-    play_x, play_y = (1080, 1920) if mode == "short" else (1920, 1080)
-    font_size = 54 if mode == "short" else 62
-    margin_v = 735 if mode == "short" else 95
+        if not bursts:
+            return None, full_transcript
 
-    header = f"""[Script Info]
+        header = """[Script Info]
 ScriptType: v4.00+
-PlayResX: {play_x}
-PlayResY: {play_y}
+PlayResX: 1080
+PlayResY: 1920
 WrapStyle: 0
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: RefYellow,DejaVu Sans,{font_size},&H0026E0FF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,4,2,2,60,60,{margin_v},1
+Style: RefYellow,DejaVu Sans,54,&H0026E0FF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,4,2,2,60,60,735,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines_out = [header.strip()]
-    for s0, s1, phrase in bursts:
-        lines_out.append(f"Dialogue: 0,{_sec_to_ass_time(s0)},{_sec_to_ass_time(s1)},RefYellow,,0,0,0,,{phrase}")
+        lines_out = [header.strip()]
+        for s0, s1, phrase in bursts:
+            lines_out.append(f"Dialogue: 0,{_sec_to_ass_time(s0)},{_sec_to_ass_time(s1)},RefYellow,,0,0,0,,{phrase}")
 
-    with open(out_ass_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines_out) + "\n")
-    print(f"[CAPTIONS] Built {len(bursts)} reference-style yellow .ASS caption lines.")
-    return out_ass_path
-
-
-async def _run_edge_tts(text: str, voice: str, rate: str, out_mp3: str, out_srt: str) -> None:
-    communicate = edge_tts.Communicate(text, voice, rate=rate)
-    submaker = edge_tts.SubMaker()
-    with open(out_mp3, "wb") as audio_file:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                audio_file.write(chunk["data"])
-            elif chunk["type"] in ("WordBoundary", "SentenceBoundary"):
-                submaker.feed(chunk)
-    with open(out_srt, "w", encoding="utf-8") as sub_file:
-        sub_file.write(submaker.get_srt() if hasattr(submaker, "get_srt") else "")
+        with open(out_ass_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines_out) + "\n")
+        print(f"[CAPTIONS] Built {len(bursts)} synced yellow caption bursts.")
+        return out_ass_path, full_transcript
+    except Exception as exc:
+        print(f"[CAPTIONS WARN] Whisper failed: {exc}")
+        return None, ""
 
 
-def synthesize_voice_and_ass(script_text: str, mode: str, tmp_dir: str) -> Tuple[str, Optional[str], float]:
-    out_mp3 = os.path.join(tmp_dir, "voice.mp3")
-    out_srt = os.path.join(tmp_dir, "voice.srt")
-    out_ass = os.path.join(tmp_dir, "captions.ass")
-
-    if not HAS_EDGE_TTS:
-        raise RuntimeError("edge-tts is not installed. Run: pip install edge-tts")
-
-    print(f"[TTS] Generating punchy neural narration ({DEFAULT_VOICE}, rate {VOICE_RATE})...")
-    asyncio.run(_run_edge_tts(script_text, DEFAULT_VOICE, VOICE_RATE, out_mp3, out_srt))
-    dur = get_media_duration(out_mp3)
-    ass_path = convert_srt_to_template_ass(out_srt, out_ass, mode)
-    print(f"[TTS] Narration ready: {dur:.1f}s.")
-    return out_mp3, ass_path, dur
-
-
-def _find_font_path() -> Optional[str]:
-    for fp in (
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/system/fonts/Roboto-Bold.ttf",
-    ):
-        if os.path.exists(fp):
-            return fp
-    return None
-
-
-def _pil_font(size: int):
-    fp = _find_font_path()
-    if fp:
+# ---------------------------------------------------------------------------
+# US-Audience Viral Metadata via Gemini (with Clean Fallback)
+# ---------------------------------------------------------------------------
+def build_viral_metadata(
+    streamer_name: str,
+    raw_title: str,
+    transcript: str,
+    mode: str,
+    extra_streamers: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if api_key:
+        if mode == "short":
+            prompt = (
+                f"You are a viral US YouTube Shorts editor for famous American streamer clips. "
+                f"Streamer: {streamer_name}. Original Twitch clip title: '{raw_title}'. "
+                f"Spoken transcript: '{transcript[:350]}'. "
+                "Write ultra-clickable US-audience YouTube Shorts metadata (like 'IShowSpeed Gets SHOCKED by Humanoid Robots! 🤯'). "
+                "Return ONLY valid JSON with keys: "
+                '"yt_title" (high-CTR title under 75 chars, may include 1-2 emojis, NO #Shorts), '
+                '"frame_headline" (punchy 5-10 word plain-text headline with NO emojis to render above the video), '
+                '"description" (2 punchy hype lines + 6 relevant US streamer hashtags including #Shorts), '
+                '"tags" (list of 8 US YouTube tags).'
+            )
+        else:
+            names = ", ".join(extra_streamers or [streamer_name])
+            prompt = (
+                f"You are a viral US YouTube compilation editor. "
+                f"This 16:9 compilation features the funniest & craziest weekly clips from: {names}. "
+                "Return ONLY valid JSON with keys: "
+                '"yt_title" (clickable US compilation title under 85 chars), '
+                '"frame_headline" (short title), '
+                '"description" (2 hype lines + US streamer hashtags), '
+                '"tags" (list of 8 US YouTube tags).'
+            )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
         try:
-            return ImageFont.truetype(fp, size)
-        except Exception:
-            pass
-    return ImageFont.load_default()
+            resp = requests.post(
+                url,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"responseMimeType": "application/json"},
+                },
+                timeout=30,
+            )
+            if resp.status_code == 200:
+                parsed = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+                if parsed.get("yt_title") and parsed.get("frame_headline"):
+                    print(f"[AI-META] Generated US viral title: {parsed['yt_title']}")
+                    return parsed
+        except Exception as exc:
+            print(f"[AI-META WARN] Gemini metadata fallback: {exc}")
+
+    # Clean fallback without Gemini
+    clean_raw = re.sub(r"https?://\S+", "", raw_title).strip()
+    if mode == "short":
+        headline = f"{streamer_name}: {clean_raw}" if streamer_name.lower() not in clean_raw.lower() else clean_raw
+        headline = headline[:68]
+        slug_tag = re.sub(r"[^A-Za-z0-9]", "", streamer_name)
+        return {
+            "yt_title": f"{headline} 💀🔥",
+            "frame_headline": _strip_emojis(headline),
+            "description": (
+                f"{headline}\n\n"
+                f"Subscribe to {CHANNEL_NAME} for daily viral US streamer moments!\n"
+                f"#{slug_tag} #TwitchClips #StreamerClips #Viral #Funny #Shorts"
+            ),
+            "tags": [streamer_name, "Twitch Clips", "American Streamers", "Viral Clips", "Funny Moments", "Shorts"],
+        }
+
+    names = ", ".join((extra_streamers or [streamer_name])[:4])
+    title = f"Funniest US Streamer Moments This Week! ({names})"[:88]
+    return {
+        "yt_title": title,
+        "frame_headline": title,
+        "description": (
+            f"Best viral clips of the week featuring {names} and more!\n\n"
+            f"Subscribe to {CHANNEL_NAME} for daily clips & weekly compilations.\n"
+            "#TwitchClips #KaiCenat #IShowSpeed #CaseOh #Jynxzi #StreamerMoments"
+        ),
+        "tags": ["Twitch Clips", "Kai Cenat", "IShowSpeed", "CaseOh", "Jynxzi", "Funny Streamer Moments", "Compilation"],
+    }
 
 
-def create_white_frame_short_template(title: str, tmp_dir: str) -> str:
+# ---------------------------------------------------------------------------
+# White-Frame Bundleclips01 Short Template (1080x1920, NO Kick Bar)
+# ---------------------------------------------------------------------------
+def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     """
-    Custom White-Frame Shorts Template (1080x1920):
-      - Pure #FFFFFF white canvas (NO Kick bar / NO bottom overlay)
-      - Top-left: Channel name 'Bundleclips01'
-      - Top-right: 'Like / Comment / Subscribe'
-      - Centered bold black headline directly above the 16:9 video frame (y=600)
-      - Edge-to-edge 16:9 HD video (1080x608) in the middle with yellow subtitles inside bottom
+    Pure white 9:16 canvas (1080x1920):
+      - Top-left:  Dark rounded pill "Bundleclips01"
+      - Top-right: Red rounded pill "Like / Comment / Subscribe"
+      - No Kick overlay / no bottom black bar
+      - Center:    Bold black headline directly above the 16:9 clip (y=600..1208)
     """
-    w, h = 1080, 1920
-    img = Image.new("RGB", (w, h), (255, 255, 255))
+    out_png = os.path.join(tmp_dir, "white_frame_bg.png")
+    W, H = 1080, 1920
+    if not HAS_PILLOW:
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=white:s={W}x{H}:d=1", "-frames:v", "1", out_png],
+            check=True, capture_output=True,
+        )
+        return out_png
+
+    img = Image.new("RGB", (W, H), (255, 255, 255))
     draw = ImageDraw.Draw(img)
 
-    # Top-left: Channel Name ('Bundleclips01')
-    channel_name = os.environ.get("CHANNEL_NAME", "Bundleclips01")
-    ch_font = _pil_font(34)
-    draw.rounded_rectangle([42, 130, 395, 198], radius=24, fill=(17, 17, 17))
-    draw.text((218, 164), channel_name, fill=(255, 255, 255), font=ch_font, anchor="mm")
+    # Top-left channel badge ("Bundleclips01")
+    badge_font = _load_font(34, bold=True)
+    left_txt = _strip_emojis(CHANNEL_NAME) or "Bundleclips01"
+    lb = draw.textbbox((0, 0), left_txt, font=badge_font)
+    lw, lh = lb[2] - lb[0], lb[3] - lb[1]
+    pad_x, pad_y = 26, 14
+    lx0, ly0 = 42, 72
+    draw.rounded_rectangle(
+        [lx0, ly0, lx0 + lw + pad_x * 2, ly0 + lh + pad_y * 2],
+        radius=26,
+        fill=(17, 24, 39),
+    )
+    draw.text((lx0 + pad_x, ly0 + pad_y - 2), left_txt, font=badge_font, fill=(255, 255, 255))
 
-    # Top-right: 'Like / Comment / Subscribe'
-    cta_text = os.environ.get("TOP_RIGHT_CTA", "Like / Comment / Subscribe")
-    cta_font = _pil_font(27)
-    draw.rounded_rectangle([585, 134, 1038, 194], radius=24, fill=(239, 68, 68))
-    draw.text((811, 164), cta_text, fill=(255, 255, 255), font=cta_font, anchor="mm")
+    # Top-right CTA pill ("Like / Comment / Subscribe")
+    cta_font = _load_font(30, bold=True)
+    right_txt = _strip_emojis(TOP_RIGHT_CTA) or "Like / Comment / Subscribe"
+    rb = draw.textbbox((0, 0), right_txt, font=cta_font)
+    rw, rh = rb[2] - rb[0], rb[3] - rb[1]
+    rpad_x, rpad_y = 24, 14
+    rx1 = W - 42
+    rx0 = rx1 - (rw + rpad_x * 2)
+    ry0 = 74
+    draw.rounded_rectangle(
+        [rx0, ry0, rx1, ry0 + rh + rpad_y * 2],
+        radius=26,
+        fill=(225, 29, 72),
+    )
+    draw.text((rx0 + rpad_x, ry0 + rpad_y - 2), right_txt, font=cta_font, fill=(255, 255, 255))
 
-    # Bold black centered title directly above the 16:9 video frame (y=600)
-    title_font = _pil_font(46)
-    lines = textwrap.wrap(title.strip(), width=30)[:2]
-    y_base = 505 if len(lines) == 1 else 468
-    for i, ln in enumerate(lines):
-        draw.text((w // 2, y_base + i * 58), ln, fill=(17, 17, 17), font=title_font, anchor="mm")
+    # Bold black centered headline directly above the 16:9 frame (video starts at y=600)
+    clean_hl = _strip_emojis(headline)
+    wrapped = textwrap.wrap(clean_hl, width=25)[:3]
+    hl_font = _load_font(56 if len(wrapped) <= 2 else 48, bold=True)
+    line_heights = []
+    line_widths = []
+    for ln in wrapped:
+        bb = draw.textbbox((0, 0), ln, font=hl_font)
+        line_widths.append(bb[2] - bb[0])
+        line_heights.append(bb[3] - bb[1])
 
-    out_png = os.path.join(tmp_dir, "white_frame_canvas.png")
-    img.save(out_png, "PNG")
-    print("[TEMPLATE] Built clean white-frame Shorts canvas (Bundleclips01 top-left + Like/Comment/Subscribe top-right, no Kick bar).")
+    spacing = 16
+    total_h = sum(line_heights) + spacing * max(0, len(wrapped) - 1)
+    y_cursor = 560 - total_h
+    for ln, w_ln, h_ln in zip(wrapped, line_widths, line_heights):
+        draw.text(((W - w_ln) // 2, y_cursor), ln, font=hl_font, fill=(15, 15, 15))
+        y_cursor += h_ln + spacing
+
+    img.save(out_png)
     return out_png
 
 
-def fetch_pixabay_clips(keywords: List[str], tmp_dir: str, target_clips: int = 10) -> List[str]:
-    api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
-    if not api_key:
-        return []
-
-    downloaded: List[str] = []
-    seen_ids = set()
-    kw_pool = list(keywords) + ["miami beach", "sports car", "neon city", "ocean sunset"]
-
-    for kw in kw_pool:
-        if len(downloaded) >= target_clips:
-            break
-        try:
-            resp = requests.get(
-                "https://pixabay.com/api/videos/",
-                params={"key": api_key, "q": kw, "per_page": 10, "safesearch": "true"},
-                timeout=20,
-            )
-            if resp.status_code != 200:
-                continue
-            hits = resp.json().get("hits") or []
-            random.shuffle(hits)
-            grabbed = 0
-            for hit in hits:
-                if len(downloaded) >= target_clips or grabbed >= 2:
-                    break
-                hid = hit.get("id")
-                if hid in seen_ids:
-                    continue
-                vids = hit.get("videos") or {}
-                vurl = (
-                    (vids.get("medium") or {}).get("url")
-                    or (vids.get("large") or {}).get("url")
-                    or (vids.get("small") or {}).get("url")
-                )
-                if not vurl:
-                    continue
-                dl_path = os.path.join(tmp_dir, f"pix_{len(downloaded)}.mp4")
-                with requests.get(vurl, stream=True, timeout=60) as r:
-                    r.raise_for_status()
-                    with open(dl_path, "wb") as f:
-                        for chunk in r.iter_content(chunk_size=65536):
-                            if chunk:
-                                f.write(chunk)
-                if os.path.exists(dl_path) and os.path.getsize(dl_path) > 50000:
-                    seen_ids.add(hid)
-                    downloaded.append(dl_path)
-                    grabbed += 1
-                    print(f"[STOCK] Downloaded Pixabay HD clip #{len(downloaded)} ('{kw}').")
-        except Exception as exc:
-            print(f"[STOCK WARN] Pixabay skip for '{kw}': {exc}")
-
-    return downloaded
-
-
-def stitch_16x9_clips(clips: List[str], out_w: int, out_h: int, cut_len: float, total_dur: float, tmp_dir: str) -> str:
-    """Stitches HD 16:9 clips cleanly edge-to-edge with crisp color grade and fast cuts."""
-    num_cuts = max(1, int(total_dur / cut_len) + 1)
-    normalized: List[str] = []
-
-    for i in range(num_cuts):
-        src = clips[i % len(clips)]
-        seg_out = os.path.join(tmp_dir, f"seg_{i}.mp4")
-        vf = (
-            f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
-            f"crop={out_w}:{out_h},eq=contrast=1.06:saturation=1.16,unsharp=5:5:0.5:5:5:0.0,fps=30"
-        )
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-stream_loop", "-1", "-i", src, "-t", f"{cut_len:.2f}",
-                "-vf", vf, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-pix_fmt", "yuv420p", seg_out,
-            ],
-            check=True, capture_output=True, timeout=90,
-        )
-        normalized.append(seg_out)
-
-    concat_txt = os.path.join(tmp_dir, "concat.txt")
-    with open(concat_txt, "w", encoding="utf-8") as f:
-        for p in normalized:
-            f.write(f"file '{p}'\n")
-
-    stitched = os.path.join(tmp_dir, "stitched_16x9.mp4")
-    subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-t", f"{total_dur:.2f}", "-c", "copy", stitched],
-        check=True, capture_output=True, timeout=60,
-    )
-    print(f"[EDIT] Stitched {len(normalized)} crisp {out_w}x{out_h} cuts ({cut_len}s each).")
-    return stitched
-
-
-def render_final_video(
-    stitched_16x9: str,
-    voice_mp3: str,
+# ---------------------------------------------------------------------------
+# FFmpeg Rendering (Short 9:16 White-Frame & Long 16:9 Compilation)
+# ---------------------------------------------------------------------------
+def render_short_white_frame(
+    raw_clip_mp4: str,
+    white_frame_png: str,
     ass_path: Optional[str],
-    white_frame_png: Optional[str],
-    music_path: Optional[str],
-    mode: str,
-    duration: float,
     out_mp4: str,
 ) -> str:
-    """
-    - Short mode: places 1080x608 video at (0, 600) on the 1080x1920 white template + yellow captions.
-    - Long mode: full-bleed 1920x1080 cinema video + crisp yellow captions.
-    """
-    if mode == "short" and white_frame_png and os.path.exists(white_frame_png):
-        cmd = ["ffmpeg", "-y", "-loop", "1", "-i", white_frame_png, "-i", stitched_16x9, "-i", voice_mp3]
-        video_chain = "[0:v][1:v]overlay=0:600:shortest=1[vbase]"
-        voice_idx = 2
-        next_idx = 3
-    else:
-        cmd = ["ffmpeg", "-y", "-i", stitched_16x9, "-i", voice_mp3]
-        video_chain = "[0:v]null[vbase]"
-        voice_idx = 1
-        next_idx = 2
+    dur = min(get_media_duration(raw_clip_mp4), 59.0)
+    cmd = ["ffmpeg", "-y", "-loop", "1", "-i", white_frame_png, "-i", raw_clip_mp4]
 
-    filters: List[str] = [video_chain]
+    # Scale clip cleanly to 1080x608 (16:9 uncropped, slight pad if non-16:9) and overlay at y=600
+    filters = [
+        "[1:v]scale=1080:608:force_original_aspect_ratio=decrease,pad=1080:608:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[clip16x9]",
+        "[0:v][clip16x9]overlay=0:600:shortest=1[vbase]",
+    ]
     cur_v = "vbase"
 
     if ass_path and os.path.exists(ass_path):
@@ -435,32 +536,80 @@ def render_final_video(
         filters.append(f"[{cur_v}]ass='{ass_esc}'[vsub]")
         cur_v = "vsub"
 
-    if music_path and os.path.exists(music_path):
-        cmd.extend(["-stream_loop", "-1", "-i", music_path])
-        fade_st = max(1.0, duration - 2.0)
-        filters.append(
-            f"[{next_idx}:a]volume={MUSIC_VOLUME:.2f},afade=t=in:st=0:d=0.6,afade=t=out:st={fade_st:.1f}:d=2.0[amusic];"
-            f"[{voice_idx}:a][amusic]amix=inputs=2:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
-        )
-    else:
-        filters.append(f"[{voice_idx}:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+    # Keep 100% real streamer audio, loudness-normalized for punchy US Shorts playback
+    filters.append("[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
 
     cmd.extend([
-        "-t", f"{duration:.2f}",
+        "-t", f"{dur:.2f}",
         "-filter_complex", ";".join(filters),
-        "-map", f"[{cur_v}]", "-map", "[aout]",
-        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", "-crf", "22",
-        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-r", "30",
+        "-map", f"[{cur_v}]",
+        "-map", "[aout]",
+        "-c:v", "libx264", "-preset", "fast", "-threads", "2", "-crf", "21",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-r", "30",
         out_mp4,
     ])
-    print(f"[FFMPEG] Rendering final {mode.upper()} video ({duration:.1f}s)...")
+    print(f"[FFMPEG] Rendering 9:16 White-Frame Short ({dur:.1f}s)...")
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
     if proc.returncode != 0 or not os.path.exists(out_mp4):
-        raise RuntimeError(f"FFmpeg final render failed: {proc.stderr[-500:]}")
+        raise RuntimeError(f"FFmpeg Short render failed: {proc.stderr[-500:]}")
     print(f"[FFMPEG] Rendered {out_mp4} ({os.path.getsize(out_mp4) // 1024} KB).")
     return out_mp4
 
 
+def render_long_compilation(
+    clip_items: List[Tuple[str, str]],
+    out_mp4: str,
+    tmp_dir: str,
+) -> str:
+    """
+    Stitches multiple real streamer clips into a clean 16:9 1080p compilation.
+    clip_items: list of (mp4_path, streamer_display_name)
+    """
+    normalized_paths: List[str] = []
+    for idx, (clip_path, streamer_name) in enumerate(clip_items):
+        seg_out = os.path.join(tmp_dir, f"norm_{idx:02d}.mp4")
+        safe_label = _strip_emojis(streamer_name).replace("'", "").replace(":", "")
+        vf = (
+            "scale=1920:1080:force_original_aspect_ratio=decrease,"
+            "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30,"
+            f"drawbox=x=36:y=36:w=360:h=62:color=black@0.65:t=fill,"
+            f"drawtext=text='@{safe_label}':x=56:y=50:fontsize=34:fontcolor=white"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-i", clip_path,
+            "-vf", vf,
+            "-af", "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000",
+            "-ac", "2",
+            "-c:v", "libx264", "-preset", "fast", "-threads", "2", "-crf", "22",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+            seg_out,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if proc.returncode == 0 and os.path.exists(seg_out):
+            normalized_paths.append(seg_out)
+
+    if not normalized_paths:
+        raise RuntimeError("No clips could be normalized for the long compilation.")
+
+    concat_txt = os.path.join(tmp_dir, "concat.txt")
+    with open(concat_txt, "w", encoding="utf-8") as f:
+        for p in normalized_paths:
+            f.write(f"file '{p}'\n")
+
+    print(f"[FFMPEG] Stitching {len(normalized_paths)} clips into 16:9 Long Compilation...")
+    proc = subprocess.run(
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-c", "copy", out_mp4],
+        capture_output=True, text=True, timeout=180,
+    )
+    if proc.returncode != 0 or not os.path.exists(out_mp4):
+        raise RuntimeError(f"FFmpeg compilation stitch failed: {proc.stderr[-500:]}")
+    print(f"[FFMPEG] Rendered {out_mp4} ({os.path.getsize(out_mp4) // 1024} KB).")
+    return out_mp4
+
+
+# ---------------------------------------------------------------------------
+# YouTube Official Data API v3 Uploader (US Audience Metadata)
+# ---------------------------------------------------------------------------
 def load_token_pool() -> List[Dict[str, str]]:
     raw = os.environ.get("YT_TOKEN_POOL_JSON", "").strip()
     if not raw:
@@ -469,8 +618,15 @@ def load_token_pool() -> List[Dict[str, str]]:
     return [parsed] if isinstance(parsed, dict) else parsed
 
 
-def upload_to_youtube(mp4_path: str, title: str, description: str, tags: List[str], mode: str, token_pool: List[Dict[str, str]]) -> str:
-    boundary = "cloud_studio_youtube_upload_boundary"
+def upload_to_youtube(
+    mp4_path: str,
+    title: str,
+    description: str,
+    tags: List[str],
+    mode: str,
+    token_pool: List[Dict[str, str]],
+) -> str:
+    boundary = "cloud_streamer_youtube_upload_boundary"
     final_title = title.strip()[:88]
     if mode == "short" and "#Shorts" not in final_title:
         final_title = f"{final_title} #Shorts"
@@ -479,8 +635,10 @@ def upload_to_youtube(mp4_path: str, title: str, description: str, tags: List[st
         "snippet": {
             "title": final_title[:100],
             "description": description,
-            "tags": tags[:10],
-            "categoryId": os.environ.get("YT_CATEGORY_ID", "20"),
+            "tags": tags[:12],
+            "categoryId": os.environ.get("YT_CATEGORY_ID", "24"),  # 24 = Entertainment (top for US streamer clips)
+            "defaultLanguage": "en",
+            "defaultAudioLanguage": "en-US",
         },
         "status": {
             "privacyStatus": os.environ.get("YT_PRIVACY_STATUS", "public"),
@@ -520,7 +678,7 @@ def upload_to_youtube(mp4_path: str, title: str, description: str, tags: List[st
                     "Content-Type": f"multipart/related; boundary={boundary}",
                 },
                 data=body,
-                timeout=240,
+                timeout=300,
             )
             if up_resp.status_code in (200, 201):
                 vid_id = up_resp.json().get("id", "unknown")
@@ -533,95 +691,131 @@ def upload_to_youtube(mp4_path: str, title: str, description: str, tags: List[st
     raise RuntimeError(f"YouTube upload failed across all projects. Last error: {last_err}")
 
 
-def run_factory(mode: str, niche: str) -> int:
+# ---------------------------------------------------------------------------
+# Main Pipeline
+# ---------------------------------------------------------------------------
+def run_factory(mode: str, streamer_override: Optional[str] = None) -> int:
     token_pool = load_token_pool()
-    plan = generate_script_and_metadata(niche, mode)
-    music_track = pick_random_music()
+    posted_ids = load_posted_ids()
+
+    print(f"[FACTORY] Searching viral American streamer clips (mode={mode})...")
+    clips = pick_viral_clips(mode=mode, posted_ids=posted_ids, streamer_override=streamer_override)
+    if not clips:
+        raise RuntimeError("No fresh viral Twitch clips found across selected American streamers.")
 
     with tempfile.TemporaryDirectory() as tmp:
-        voice_mp3, ass_path, dur = synthesize_voice_and_ass(plan["script"], mode, tmp)
         if mode == "short":
-            dur = min(dur, 58.0)
+            clip = clips[0]
+            print(f"[PICKED] {clip['streamer_name']} — '{clip['title']}' ({clip['views']} views)")
+            raw_mp4 = os.path.join(tmp, "raw_clip.mp4")
+            if not download_twitch_clip(clip["url"], raw_mp4):
+                raise RuntimeError(f"Failed to download Twitch clip: {clip['url']}")
 
-        target_clips = 10 if mode == "short" else 14
-        stock_clips = fetch_pixabay_clips(plan.get("keywords") or [niche], tmp, target_clips=target_clips)
-        if not stock_clips:
-            # Generate a clean dark-neon motion fallback clip if PIXABAY_API_KEY is missing
-            fb = os.path.join(tmp, "fallback_16x9.mp4")
-            subprocess.run(
-                ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=#111827:s=1280x720:d=4", "-c:v", "libx264", "-preset", "ultrafast", fb],
-                check=True, capture_output=True,
+            ass_path, transcript = transcribe_clip_to_ass(raw_mp4, os.path.join(tmp, "captions.ass"), tmp)
+            meta = build_viral_metadata(clip["streamer_name"], clip["title"], transcript, mode="short")
+
+            white_frame = create_white_frame_short_template(meta["frame_headline"], tmp)
+            final_mp4 = os.path.join(tmp, "final_short.mp4")
+            render_short_white_frame(raw_mp4, white_frame, ass_path, final_mp4)
+
+            upload_to_youtube(
+                final_mp4,
+                meta["yt_title"],
+                meta["description"],
+                meta.get("tags") or [clip["streamer_name"], "Twitch Clips", "Shorts"],
+                "short",
+                token_pool,
             )
-            stock_clips = [fb]
-
-        if mode == "short":
-            white_frame = create_white_frame_short_template(plan["title"], tmp)
-            stitched = stitch_16x9_clips(stock_clips, 1080, 608, 3.2, dur, tmp)
+            posted_ids.add(clip["id"])
+            save_posted_ids(posted_ids)
         else:
-            white_frame = None
-            stitched = stitch_16x9_clips(stock_clips, 1920, 1080, 6.0, dur, tmp)
+            downloaded: List[Tuple[str, str]] = []
+            used_ids: List[str] = []
+            featured_names: List[str] = []
+            for idx, clip in enumerate(clips):
+                raw_mp4 = os.path.join(tmp, f"clip_{idx:02d}.mp4")
+                if download_twitch_clip(clip["url"], raw_mp4):
+                    downloaded.append((raw_mp4, clip["streamer_name"]))
+                    used_ids.append(clip["id"])
+                    if clip["streamer_name"] not in featured_names:
+                        featured_names.append(clip["streamer_name"])
 
-        final_mp4 = os.path.join(tmp, f"final_{mode}.mp4")
-        render_final_video(stitched, voice_mp3, ass_path, white_frame, music_track, mode, dur, final_mp4)
+            if len(downloaded) < 2:
+                raise RuntimeError("Fewer than 2 clips downloaded for long compilation.")
 
-        desc = (
-            f"{plan['title']}\n\n"
-            f"Niche: {niche}\n"
-            + ("#Shorts #Viral #YouTubeShorts" if mode == "short" else "#Documentary #Explained #YouTube")
-        )
-        upload_to_youtube(final_mp4, plan["title"], desc, plan.get("tags") or ["YouTube"], mode, token_pool)
+            final_mp4 = os.path.join(tmp, "final_long.mp4")
+            render_long_compilation(downloaded, final_mp4, tmp)
+            meta = build_viral_metadata(
+                featured_names[0],
+                "Weekly US Streamer Compilation",
+                "",
+                mode="long",
+                extra_streamers=featured_names,
+            )
+            upload_to_youtube(
+                final_mp4,
+                meta["yt_title"],
+                meta["description"],
+                meta.get("tags") or ["Twitch Clips", "Compilation"],
+                "long",
+                token_pool,
+            )
+            for cid in used_ids:
+                posted_ids.add(cid)
+            save_posted_ids(posted_ids)
     return 0
 
 
 def run_self_test() -> int:
-    print("Running v3.0 White-Frame Template Self-Test (Short 9:16 + Long 16:9)...")
+    print("Running v4.0 US Streamer Clipper Self-Test (Short 9:16 + Long 16:9 Compilation)...")
     with tempfile.TemporaryDirectory() as tmp:
-        synth_audio = os.path.join(tmp, "voice.mp3")
+        synth_clip = os.path.join(tmp, "clip.mp4")
         subprocess.run(
-            ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=330:duration=3", "-c:a", "libmp3lame", synth_audio],
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "testsrc=duration=3:size=1280x720:rate=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+                synth_clip,
+            ],
             check=True, capture_output=True,
         )
-        srt_file = os.path.join(tmp, "voice.srt")
-        with open(srt_file, "w", encoding="utf-8") as f:
-            f.write("1\n00:00:00,000 --> 00:00:02,800\nHe's a freaking Gemini. Oh my god!\n")
+        ass_test = os.path.join(tmp, "test.ass")
+        with open(ass_test, "w", encoding="utf-8") as f:
+            f.write(
+                "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n"
+                "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+                "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, "
+                "Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                "Style: RefYellow,DejaVu Sans,54,&H0026E0FF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,4,2,2,60,60,735,1\n\n"
+                "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                "Dialogue: 0,0:00:00.00,0:00:02.80,RefYellow,,0,0,0,,Bro what is happening right now?!\n"
+            )
 
-        synth_clip = os.path.join(tmp, "stock.mp4")
-        subprocess.run(
-            ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=1280x720:rate=30",
-             "-c:v", "libx264", "-preset", "ultrafast", synth_clip],
-            check=True, capture_output=True,
-        )
-
-        # Short White-Frame Template
-        wf = create_white_frame_short_template("GTA 6 Hidden Secrets in Vice City", tmp)
-        ass_s = convert_srt_to_template_ass(srt_file, os.path.join(tmp, "short.ass"), "short")
-        st_s = stitch_16x9_clips([synth_clip], 1080, 608, 3.0, 3.0, tmp)
+        wf = create_white_frame_short_template("IShowSpeed Gets SHOCKED by Humanoid Robots!", tmp)
         out_s = os.path.join(tmp, "test_short.mp4")
-        render_final_video(st_s, synth_audio, ass_s, wf, None, "short", 3.0, out_s)
-        assert os.path.exists(out_s) and os.path.getsize(out_s) > 15000
+        render_short_white_frame(synth_clip, wf, ass_test, out_s)
+        assert os.path.exists(out_s) and os.path.getsize(out_s) > 15_000
 
-        # Long 16:9 Cinema Mode
-        ass_l = convert_srt_to_template_ass(srt_file, os.path.join(tmp, "long.ass"), "long")
-        st_l = stitch_16x9_clips([synth_clip], 1920, 1080, 3.0, 3.0, tmp)
         out_l = os.path.join(tmp, "test_long.mp4")
-        render_final_video(st_l, synth_audio, ass_l, None, None, "long", 3.0, out_l)
-        assert os.path.exists(out_l) and os.path.getsize(out_l) > 15000
-    print("ALL v3.0 WHITE-FRAME TEMPLATE SELF-TESTS PASSED!")
+        render_long_compilation([(synth_clip, "Kai Cenat"), (synth_clip, "CaseOh")], out_l, tmp)
+        assert os.path.exists(out_l) and os.path.getsize(out_l) > 15_000
+    print("ALL v4.0 US STREAMER CLIPPER SELF-TESTS PASSED!")
     return 0
 
 
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description="100% Free GitHub Cloud v3.0 White-Frame Video Factory")
+    parser = argparse.ArgumentParser(description="100% Free GitHub Cloud US Streamer Clipper v4.0")
     parser.add_argument("--mode", choices=["short", "long"], default="short")
-    parser.add_argument("--niche", type=str, default=DEFAULT_NICHE)
+    parser.add_argument("--streamer", type=str, default=os.environ.get("TARGET_STREAMER", ""), help="Optional Twitch login override (comma-separated)")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
     if args.self_test:
         return run_self_test()
-    return run_factory(mode=args.mode, niche=args.niche)
+    return run_factory(mode=args.mode, streamer_override=args.streamer.strip() or None)
 
 
 if __name__ == "__main__":
