@@ -1,20 +1,9 @@
 #!/usr/bin/env python3
 """
-100% Free GitHub Cloud US Streamer Clipper v4.1 (Viral-Only + Safe-Hook Filter + Multi-Model Gemini)
-====================================================================================================
+100% Free GitHub Cloud US Streamer Clipper v4.2 (Clean No-Subtitle Shorts + Safe-Hook + Gemini 3.5/3.8)
+=======================================================================================================
 Pulls REAL viral clips from 24 famous American streamers on Twitch (zero YouTube bot-blocks, zero stock
-footage, zero robotic AI voiceover) and optimizes every upload for US Shorts & Long-Form audiences:
-
-  v4.1 UPGRADES:
-    - Viral-Only Ranking: Samples 10+ top US streamers per run, prioritizes 1,000+ view clips, and
-      keeps a fallback queue of 6 top candidates per Short so it never settles for a weak clip.
-    - YouTube-Safe NSFW / First-7s Profanity Filter: Screens clip titles AND faster-whisper transcripts
-      (especially the opening 7 seconds) so YouTube's Shorts algorithm never throttles reach.
-    - Bulletproof Multi-Model Gemini Headlines: Auto-falls back across gemini-2.5-flash ->
-      gemini-2.5-flash-lite -> gemini-2.0-flash, with a smart transcript-based hook fallback so you
-      never get a boring 1-word title like "TIMING".
-    - Exact Bundleclips01 White-Frame Template (1080x1920, top-left "Bundleclips01", top-right
-      "Like / Comment / Subscribe", no Kick overlay / no bottom bar, crisp yellow synced captions).
+footage, zero AI voiceover, zero burned-in yellow subtitles) and optimizes every upload for US audiences.
 """
 
 from __future__ import annotations
@@ -96,9 +85,6 @@ HOOK_PROFANITY_RE = re.compile(
 )
 
 
-# ---------------------------------------------------------------------------
-# Duplicate Tracking (posted_clips.json)
-# ---------------------------------------------------------------------------
 def load_posted_ids() -> set:
     if not os.path.exists(POSTED_DB_PATH):
         return set()
@@ -118,11 +104,7 @@ def save_posted_ids(ids: set) -> None:
         json.dump(trimmed, f, indent=2)
 
 
-# ---------------------------------------------------------------------------
-# Safety & Media Helpers
-# ---------------------------------------------------------------------------
 def is_clip_safe(title: str, full_transcript: str = "", hook_transcript: str = "") -> Tuple[bool, str]:
-    """Checks clip title and spoken transcript for YouTube-algorithm-throttling NSFW/profanity."""
     m = NSFW_BLOCK_RE.search(title or "")
     if m:
         return False, f"NSFW term in title: '{m.group(0)}'"
@@ -163,9 +145,6 @@ def _strip_emojis(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-# ---------------------------------------------------------------------------
-# Twitch Viral Clip Discovery & Download (Zero YouTube Bot-Blocks)
-# ---------------------------------------------------------------------------
 def fetch_streamer_clips(login: str, time_range: str = "24hr", limit: int = 12) -> List[Dict[str, Any]]:
     url = f"https://www.twitch.tv/{login}/clips?filter=clips&range={time_range}"
     cmd = [
@@ -227,7 +206,6 @@ def pick_viral_clips(
     else:
         all_logins = list(US_STREAMERS.keys())
         random.shuffle(all_logins)
-        # Sample 10 streamers for Shorts, 16 for Long compilations for high-view viral variety
         logins = all_logins[:10] if mode == "short" else all_logins[:16]
 
     candidates: List[Dict[str, Any]] = []
@@ -247,7 +225,6 @@ def pick_viral_clips(
         if high_view_count >= needed_viral:
             break
 
-    # Deduplicate and sort by view count descending
     seen = set()
     unique: List[Dict[str, Any]] = []
     for c in sorted(candidates, key=lambda x: x["views"], reverse=True):
@@ -255,21 +232,17 @@ def pick_viral_clips(
             seen.add(c["id"])
             unique.append(c)
 
-    # Prefer viral clips >= MIN_VIRAL_VIEWS; relax gracefully only if needed
     viral = [c for c in unique if c["views"] >= MIN_VIRAL_VIEWS]
     pool = viral if len(viral) >= (3 if mode == "short" else 8) else unique
 
     if mode == "short":
-        # Return top 6 ranked candidates so safety filter can skip NSFW clips cleanly
         top_six = pool[:6]
         if len(top_six) > 2:
-            # Slight shuffle among top 3 so we don't repeat the same streamer back-to-back
             head = top_six[:3]
             random.shuffle(head)
             top_six = head + top_six[3:]
         return top_six
 
-    # Long compilation: up to 12 clips, max 2 per streamer
     selected: List[Dict[str, Any]] = []
     per_streamer: Dict[str, int] = {}
     for c in pool:
@@ -303,69 +276,10 @@ def download_twitch_clip(clip_url: str, out_path: str) -> Optional[str]:
     return None
 
 
-# ---------------------------------------------------------------------------
-# Real-Voice Auto-Captions via faster-whisper (tiny.en CPU)
-# ---------------------------------------------------------------------------
-def _sec_to_ass_time(sec: float) -> str:
-    sec = max(0.0, sec)
-    h = int(sec // 3600)
-    m = int((sec % 3600) // 60)
-    s = sec % 60
-    return f"{h}:{m:02d}:{s:05.2f}"
-
-
-def _build_non_overlapping_bursts(
-    words_all: List[Tuple[float, float, str]],
-    max_words: int = 3,
-    max_chars: int = 24,
-) -> List[Tuple[float, float, str]]:
-    """Groups words into crisp 1-line bursts and strictly eliminates timestamp overlaps (zero double captions)."""
-    ordered = sorted(words_all, key=lambda x: (x[0], x[1]))
-    raw_bursts: List[Tuple[float, float, str]] = []
-    cur_words: List[Tuple[float, float, str]] = []
-    cur_len = 0
-
-    for ws, we, tok in ordered:
-        clean_tok = tok.replace("{", "").replace("}", "").strip()
-        if not clean_tok:
-            continue
-        pause_gap = (ws - cur_words[-1][1]) if cur_words else 0.0
-        would_exceed = (len(cur_words) >= max_words) or (cur_words and cur_len + 1 + len(clean_tok) > max_chars) or (pause_gap > 0.35)
-        if cur_words and would_exceed:
-            t0 = cur_words[0][0]
-            t1 = max(t0 + 0.12, cur_words[-1][1])
-            raw_bursts.append((t0, t1, " ".join(w[2] for w in cur_words)))
-            cur_words = []
-            cur_len = 0
-        cur_words.append((ws, max(ws + 0.05, we), clean_tok))
-        cur_len = (cur_len + 1 + len(clean_tok)) if cur_len else len(clean_tok)
-
-    if cur_words:
-        t0 = cur_words[0][0]
-        t1 = max(t0 + 0.12, cur_words[-1][1])
-        raw_bursts.append((t0, t1, " ".join(w[2] for w in cur_words)))
-
-    # Strict non-overlap pass: guarantee burst[i].end <= burst[i+1].start - 0.04
-    clean_bursts: List[Tuple[float, float, str]] = []
-    for idx, (s0, s1, phrase) in enumerate(raw_bursts):
-        if clean_bursts and s0 < clean_bursts[-1][1] + 0.02:
-            s0 = clean_bursts[-1][1] + 0.02
-        if idx + 1 < len(raw_bursts):
-            next_start = raw_bursts[idx + 1][0]
-            s1 = min(s1, next_start - 0.04)
-        if s1 > s0 + 0.06:
-            clean_bursts.append((s0, s1, phrase))
-    return clean_bursts
-
-
-def transcribe_clip_to_ass(mp4_path: str, out_ass_path: str, tmp_dir: str) -> Tuple[Optional[str], str, str]:
-    """
-    Extracts streamer voice and builds synced yellow .ASS captions.
-    Returns: (ass_path_or_none, full_transcript, first_7s_hook_transcript)
-    """
+def transcribe_clip_audio(mp4_path: str, tmp_dir: str) -> Tuple[str, str]:
+    """Transcribes speech in background for safety filter & AI titles only (never burned on video)."""
     if not HAS_WHISPER:
-        print("[CAPTIONS] faster-whisper not installed; skipping auto-captions.")
-        return None, "", ""
+        return "", ""
 
     wav_path = os.path.join(tmp_dir, "clip_audio.wav")
     proc = subprocess.run(
@@ -373,74 +287,29 @@ def transcribe_clip_to_ass(mp4_path: str, out_ass_path: str, tmp_dir: str) -> Tu
         capture_output=True, text=True, timeout=45,
     )
     if proc.returncode != 0 or not os.path.exists(wav_path):
-        return None, "", ""
+        return "", ""
 
     try:
-        print("[CAPTIONS] Transcribing real streamer audio with faster-whisper (tiny.en)...")
+        print("[AUDIO] Reading streamer speech for safety check & AI title...")
         model = WhisperModel("tiny.en", device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(wav_path, word_timestamps=True, vad_filter=True)
+        segments, _ = model.transcribe(wav_path, vad_filter=True)
 
-        words_all: List[Tuple[float, float, str]] = []
         transcript_parts: List[str] = []
         hook_parts: List[str] = []
-
         for seg in segments:
-            if seg.text:
-                transcript_parts.append(seg.text.strip())
-            if seg.words:
-                for w in seg.words:
-                    tok = w.word.strip()
-                    if tok:
-                        ws, we = float(w.start), float(w.end)
-                        words_all.append((ws, we, tok))
-                        if ws <= 7.5:
-                            hook_parts.append(tok)
-            elif seg.text and seg.text.strip():
-                ws, we = float(seg.start), float(seg.end)
-                words_all.append((ws, we, seg.text.strip()))
-                if ws <= 7.5:
-                    hook_parts.append(seg.text.strip())
+            txt = (seg.text or "").strip()
+            if not txt:
+                continue
+            transcript_parts.append(txt)
+            if float(seg.start) <= 7.5:
+                hook_parts.append(txt)
 
-        full_transcript = " ".join(transcript_parts).strip()
-        hook_transcript = " ".join(hook_parts).strip()
-        if not words_all:
-            return None, full_transcript, hook_transcript
-
-        bursts = _build_non_overlapping_bursts(words_all, max_words=3, max_chars=24)
-
-        if not bursts:
-            return None, full_transcript, hook_transcript
-
-        header = """[Script Info]
-ScriptType: v4.00+
-PlayResX: 1080
-PlayResY: 1920
-WrapStyle: 0
-ScaledBorderAndShadow: yes
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: RefYellow,DejaVu Sans,54,&H0026E0FF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,5,2,2,60,60,735,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-"""
-        lines_out = [header.strip()]
-        for s0, s1, phrase in bursts:
-            lines_out.append(f"Dialogue: 0,{_sec_to_ass_time(s0)},{_sec_to_ass_time(s1)},RefYellow,,0,0,0,,{phrase}")
-
-        with open(out_ass_path, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines_out) + "\n")
-        print(f"[CAPTIONS] Built {len(bursts)} synced yellow caption bursts.")
-        return out_ass_path, full_transcript, hook_transcript
+        return " ".join(transcript_parts).strip(), " ".join(hook_parts).strip()
     except Exception as exc:
-        print(f"[CAPTIONS WARN] Whisper failed: {exc}")
-        return None, "", ""
+        print(f"[AUDIO WARN] Whisper failed: {exc}")
+        return "", ""
 
 
-# ---------------------------------------------------------------------------
-# US-Audience Viral Metadata via Multi-Model Gemini (with Smart Fallback)
-# ---------------------------------------------------------------------------
 def _extract_json_block(text: str) -> Dict[str, Any]:
     text = text.strip()
     if text.startswith("```"):
@@ -485,9 +354,8 @@ def build_viral_metadata(
             )
 
         models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
-        # Auto-discover active Flash models for this key if hardcoded ones are retired
         try:
-            mresp = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}", timeout=15)
+            mresp = requests.get(f"[https://generativelanguage.googleapis.com/v1beta/models?key=](https://generativelanguage.googleapis.com/v1beta/models?key=){api_key}", timeout=15)
             if mresp.status_code == 200:
                 for m in mresp.json().get("models", []):
                     name = str(m.get("name", "")).replace("models/", "")
@@ -496,8 +364,9 @@ def build_viral_metadata(
                         models_to_try.append(name)
         except Exception:
             pass
+
         for model_name in models_to_try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            url = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model_name}:generateContent?key={api_key}"
             try:
                 resp = requests.post(
                     url,
@@ -520,7 +389,6 @@ def build_viral_metadata(
     else:
         print("[AI-META WARN] GEMINI_API_KEY secret is empty; using smart fallback headline.")
 
-    # Smart US curiosity-hook fallback (never outputs a weak 1-word title like "TIMING")
     clean_raw = re.sub(r"https?://\S+", "", raw_title).strip()
     if mode == "short":
         if len(clean_raw.split()) <= 2:
@@ -560,9 +428,6 @@ def build_viral_metadata(
     }
 
 
-# ---------------------------------------------------------------------------
-# White-Frame Bundleclips01 Short Template (1080x1920, NO Kick Bar)
-# ---------------------------------------------------------------------------
 def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     out_png = os.path.join(tmp_dir, "white_frame_bg.png")
     W, H = 1080, 1920
@@ -576,7 +441,6 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     img = Image.new("RGB", (W, H), (255, 255, 255))
     draw = ImageDraw.Draw(img)
 
-    # Top-left channel badge ("Bundleclips01")
     badge_font = _load_font(34, bold=True)
     left_txt = _strip_emojis(CHANNEL_NAME) or "Bundleclips01"
     lb = draw.textbbox((0, 0), left_txt, font=badge_font)
@@ -590,7 +454,6 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     )
     draw.text((lx0 + pad_x, ly0 + pad_y - 2), left_txt, font=badge_font, fill=(255, 255, 255))
 
-    # Top-right CTA pill ("Like / Comment / Subscribe")
     cta_font = _load_font(30, bold=True)
     right_txt = _strip_emojis(TOP_RIGHT_CTA) or "Like / Comment / Subscribe"
     rb = draw.textbbox((0, 0), right_txt, font=cta_font)
@@ -606,7 +469,6 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     )
     draw.text((rx0 + rpad_x, ry0 + rpad_y - 2), right_txt, font=cta_font, fill=(255, 255, 255))
 
-    # Bold black centered headline directly above the 16:9 frame (video starts at y=600)
     clean_hl = _strip_emojis(headline)
     wrapped = textwrap.wrap(clean_hl, width=25)[:3]
     hl_font = _load_font(56 if len(wrapped) <= 2 else 48, bold=True)
@@ -628,13 +490,9 @@ def create_white_frame_short_template(headline: str, tmp_dir: str) -> str:
     return out_png
 
 
-# ---------------------------------------------------------------------------
-# FFmpeg Rendering (Short 9:16 White-Frame & Long 16:9 Compilation)
-# ---------------------------------------------------------------------------
 def render_short_white_frame(
     raw_clip_mp4: str,
     white_frame_png: str,
-    ass_path: Optional[str],
     out_mp4: str,
 ) -> str:
     dur = min(get_media_duration(raw_clip_mp4), 59.0)
@@ -643,26 +501,19 @@ def render_short_white_frame(
     filters = [
         "[1:v]scale=1080:608:force_original_aspect_ratio=decrease,pad=1080:608:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[clip16x9]",
         "[0:v][clip16x9]overlay=0:600:shortest=1[vbase]",
+        "[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]",
     ]
-    cur_v = "vbase"
-
-    if ass_path and os.path.exists(ass_path):
-        ass_esc = ass_path.replace("\\", "/").replace(":", "\\:")
-        filters.append(f"[{cur_v}]ass='{ass_esc}'[vsub]")
-        cur_v = "vsub"
-
-    filters.append("[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
 
     cmd.extend([
         "-t", f"{dur:.2f}",
         "-filter_complex", ";".join(filters),
-        "-map", f"[{cur_v}]",
+        "-map", "[vbase]",
         "-map", "[aout]",
         "-c:v", "libx264", "-preset", "fast", "-threads", "2", "-crf", "21",
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-r", "30",
         out_mp4,
     ])
-    print(f"[FFMPEG] Rendering 9:16 White-Frame Short ({dur:.1f}s)...")
+    print(f"[FFMPEG] Rendering clean 9:16 White-Frame Short ({dur:.1f}s, no subtitles)...")
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
     if proc.returncode != 0 or not os.path.exists(out_mp4):
         raise RuntimeError(f"FFmpeg Short render failed: {proc.stderr[-500:]}")
@@ -717,9 +568,6 @@ def render_long_compilation(
     return out_mp4
 
 
-# ---------------------------------------------------------------------------
-# YouTube Official Data API v3 Uploader (US Audience Metadata)
-# ---------------------------------------------------------------------------
 def load_token_pool() -> List[Dict[str, str]]:
     raw = os.environ.get("YT_TOKEN_POOL_JSON", "").strip()
     if not raw:
@@ -768,7 +616,7 @@ def upload_to_youtube(
     for idx, cred in enumerate(token_pool):
         try:
             tok_resp = requests.post(
-                "https://oauth2.googleapis.com/token",
+                "[https://oauth2.googleapis.com/token](https://oauth2.googleapis.com/token)",
                 data={
                     "client_id": cred["client_id"],
                     "client_secret": cred["client_secret"],
@@ -782,7 +630,7 @@ def upload_to_youtube(
                 continue
             access_token = tok_resp.json()["access_token"]
             up_resp = requests.post(
-                "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status",
+                "[https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status](https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status)",
                 headers={
                     "Authorization": f"Bearer {access_token}",
                     "Content-Type": f"multipart/related; boundary={boundary}",
@@ -792,7 +640,7 @@ def upload_to_youtube(
             )
             if up_resp.status_code in (200, 201):
                 vid_id = up_resp.json().get("id", "unknown")
-                url = f"https://youtube.com/shorts/{vid_id}" if mode == "short" else f"https://www.youtube.com/watch?v={vid_id}"
+                url = f"[https://youtube.com/shorts/](https://youtube.com/shorts/){vid_id}" if mode == "short" else f"[https://www.youtube.com/watch?v=](https://www.youtube.com/watch?v=){vid_id}"
                 print(f"[UPLOAD SUCCESS] Posted {mode.upper()} video! URL: {url}")
                 return vid_id
             last_err = f"Project #{idx+1} HTTP {up_resp.status_code}: {up_resp.text[:300]}"
@@ -801,9 +649,6 @@ def upload_to_youtube(
     raise RuntimeError(f"YouTube upload failed across all projects. Last error: {last_err}")
 
 
-# ---------------------------------------------------------------------------
-# Main Pipeline
-# ---------------------------------------------------------------------------
 def run_factory(mode: str, streamer_override: Optional[str] = None) -> int:
     token_pool = load_token_pool()
     posted_ids = load_posted_ids()
@@ -817,7 +662,6 @@ def run_factory(mode: str, streamer_override: Optional[str] = None) -> int:
         if mode == "short":
             chosen_clip = None
             chosen_mp4 = ""
-            chosen_ass = None
             chosen_transcript = ""
 
             for idx, clip in enumerate(clips):
@@ -826,16 +670,15 @@ def run_factory(mode: str, streamer_override: Optional[str] = None) -> int:
                 if not download_twitch_clip(clip["url"], raw_mp4):
                     continue
 
-                ass_path, full_tr, hook_tr = transcribe_clip_to_ass(raw_mp4, os.path.join(tmp, f"captions_{idx}.ass"), tmp)
+                full_tr, hook_tr = transcribe_clip_audio(raw_mp4, tmp)
                 safe, reason = is_clip_safe(clip["title"], full_tr, hook_tr)
                 if not safe:
                     print(f"[SAFETY SKIP] Skipping {clip['id']} ({reason})")
-                    posted_ids.add(clip["id"])  # Don't re-test this clip in future runs
+                    posted_ids.add(clip["id"])
                     continue
 
                 chosen_clip = clip
                 chosen_mp4 = raw_mp4
-                chosen_ass = ass_path
                 chosen_transcript = full_tr
                 break
 
@@ -846,7 +689,7 @@ def run_factory(mode: str, streamer_override: Optional[str] = None) -> int:
             meta = build_viral_metadata(chosen_clip["streamer_name"], chosen_clip["title"], chosen_transcript, mode="short")
             white_frame = create_white_frame_short_template(meta["frame_headline"], tmp)
             final_mp4 = os.path.join(tmp, "final_short.mp4")
-            render_short_white_frame(chosen_mp4, white_frame, chosen_ass, final_mp4)
+            render_short_white_frame(chosen_mp4, white_frame, final_mp4)
 
             upload_to_youtube(
                 final_mp4,
@@ -897,14 +740,10 @@ def run_factory(mode: str, streamer_override: Optional[str] = None) -> int:
 
 
 def run_self_test() -> int:
-    print("Running v4.1 US Streamer Clipper Self-Test (Safety Filter + Short 9:16 + Long 16:9)...")
+    print("Running v4.2 US Streamer Clipper Self-Test (Clean No-Subtitle Short 9:16 + Long 16:9)...")
     assert not is_clip_safe("xQc: TIMING", "just put big ass exposed titties and ass")[0]
     assert not is_clip_safe("Crazy moment", "hello world", "what the fuck is this")[0]
     assert is_clip_safe("IShowSpeed meets robot", "bro this robot just did a backflip")[0]
-    test_bursts = _build_non_overlapping_bursts([(0.0, 0.25, "Yo"), (0.15, 0.30, "what"), (0.20, 0.45, "is"), (0.35, 0.55, "happening"), (0.50, 0.70, "right"), (0.65, 0.90, "now")])
-    assert len(test_bursts) >= 2
-    for i in range(len(test_bursts) - 1):
-        assert test_bursts[i][1] < test_bursts[i + 1][0], f"Caption overlap detected: {test_bursts}"
 
     with tempfile.TemporaryDirectory() as tmp:
         synth_clip = os.path.join(tmp, "clip.mp4")
@@ -918,34 +757,23 @@ def run_self_test() -> int:
             ],
             check=True, capture_output=True,
         )
-        ass_test = os.path.join(tmp, "test.ass")
-        with open(ass_test, "w", encoding="utf-8") as f:
-            f.write(
-                "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n"
-                "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-                "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, "
-                "Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-                "Style: RefYellow,DejaVu Sans,54,&H0026E0FF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,0,0,1,5,2,2,60,60,735,1\n\n"
-                "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-                "Dialogue: 0,0:00:00.00,0:00:02.80,RefYellow,,0,0,0,,Bro what is happening right now?!\n"
-            )
 
         wf = create_white_frame_short_template("IShowSpeed Gets SHOCKED by Humanoid Robots!", tmp)
         out_s = os.path.join(tmp, "test_short.mp4")
-        render_short_white_frame(synth_clip, wf, ass_test, out_s)
+        render_short_white_frame(synth_clip, wf, out_s)
         assert os.path.exists(out_s) and os.path.getsize(out_s) > 15_000
 
         out_l = os.path.join(tmp, "test_long.mp4")
         render_long_compilation([(synth_clip, "Kai Cenat"), (synth_clip, "CaseOh")], out_l, tmp)
         assert os.path.exists(out_l) and os.path.getsize(out_l) > 15_000
-    print("ALL v4.1 US STREAMER CLIPPER SELF-TESTS PASSED!")
+    print("ALL v4.2 US STREAMER CLIPPER SELF-TESTS PASSED!")
     return 0
 
 
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
-    parser = argparse.ArgumentParser(description="100% Free GitHub Cloud US Streamer Clipper v4.1")
+    parser = argparse.ArgumentParser(description="100% Free GitHub Cloud US Streamer Clipper v4.2")
     parser.add_argument("--mode", choices=["short", "long"], default="short")
     parser.add_argument("--streamer", type=str, default=os.environ.get("TARGET_STREAMER", ""), help="Optional Twitch login override (comma-separated)")
     parser.add_argument("--self-test", action="store_true")
