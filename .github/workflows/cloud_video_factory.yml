@@ -2,51 +2,79 @@ name: 100% Free Cloud Video Factory (Shorts + Long)
 
 on:
   schedule:
-    # 6 uploads/day (every 4 hours): 6 Shorts/day, and automatically swaps the 12:00 UTC (5:30 PM IST) slot to a Long Video every 3 days
-    - cron: '0 0,4,8,12,16,20 * * *'
+    # 6 uploads/day timed for US EST/PST peak hours (9am, 12pm, 3pm, 5pm, 7pm, 9pm EST)
+    - cron: '0 0,2,14,17,20,22 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Video format (short = 9:16, long = 16:9)'
+        description: 'Video format (short or long)'
         required: true
         default: 'short'
         type: choice
         options:
           - short
           - long
-      niche:
-        description: 'Topic / Niche (e.g. GTA 6 Secrets, Space Facts, Horror Stories)'
-        required: true
-        default: 'GTA 6 Secrets and Open World Facts'
+      streamer:
+        description: 'Optional Twitch username (e.g. kaicenat, ishowspeed, caseoh_ — leave blank for auto)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   generate-and-upload:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
-          pip install -U edge-tts requests pillow
-      - name: Generate & Auto-Upload Video to YouTube
+
+      - name: Install FFmpeg & Python packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          pip install -q --upgrade yt-dlp requests pillow faster-whisper
+
+      - name: Run US Streamer Clipper
         env:
           YT_TOKEN_POOL_JSON: ${{ secrets.YT_TOKEN_POOL_JSON }}
-          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CHANNEL_NAME: 'Bundleclips01'
           TOP_RIGHT_CTA: 'Like / Comment / Subscribe'
-          MUSIC_VOLUME: '0.22'
+          YT_CATEGORY_ID: '24'
+          YT_PRIVACY_STATUS: 'public'
         run: |
-          if [ -n "${{ github.event.inputs.mode }}" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             MODE="${{ github.event.inputs.mode }}"
-          elif [ "$(( $(date +%-j) % 3 ))" -eq 0 ] && [ "$(date +%-H)" -eq 12 ]; then
-            MODE="long"
+            STREAMER="${{ github.event.inputs.streamer }}"
           else
-            MODE="short"
+            HOUR=$(date -u +%H)
+            DOY=$(date -u +%-j)
+            # Every 3 days at 20:00 UTC (3 PM EST), post a 16:9 weekly compilation instead of a Short
+            if [ "$HOUR" = "20" ] && [ $((DOY % 3)) -eq 0 ]; then
+              MODE="long"
+            else
+              MODE="short"
+            fi
+            STREAMER=""
           fi
-          NICHE="${{ github.event.inputs.niche || 'GTA 6 Secrets and Open World Facts' }}"
-          echo "Scheduled Mode: $MODE | Niche: $NICHE"
-          python3 cloud_studio_24x7.py --mode "$MODE" --niche "$NICHE"
+          echo "Running mode=$MODE streamer=$STREAMER"
+          if [ -n "$STREAMER" ]; then
+            python3 cloud_studio_24x7.py --mode "$MODE" --streamer "$STREAMER"
+          else
+            python3 cloud_studio_24x7.py --mode "$MODE"
+          fi
+
+      - name: Save posted clip history (prevents duplicates & 60-day cron pause)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add posted_clips.json || true
+          git diff --staged --quiet || git commit -m "chore: update posted_clips.json"
+          git push || true
