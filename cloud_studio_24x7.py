@@ -314,6 +314,50 @@ def _sec_to_ass_time(sec: float) -> str:
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
+def _build_non_overlapping_bursts(
+    words_all: List[Tuple[float, float, str]],
+    max_words: int = 3,
+    max_chars: int = 24,
+) -> List[Tuple[float, float, str]]:
+    """Groups words into crisp 1-line bursts and strictly eliminates timestamp overlaps (zero double captions)."""
+    ordered = sorted(words_all, key=lambda x: (x[0], x[1]))
+    raw_bursts: List[Tuple[float, float, str]] = []
+    cur_words: List[Tuple[float, float, str]] = []
+    cur_len = 0
+
+    for ws, we, tok in ordered:
+        clean_tok = tok.replace("{", "").replace("}", "").strip()
+        if not clean_tok:
+            continue
+        pause_gap = (ws - cur_words[-1][1]) if cur_words else 0.0
+        would_exceed = (len(cur_words) >= max_words) or (cur_words and cur_len + 1 + len(clean_tok) > max_chars) or (pause_gap > 0.35)
+        if cur_words and would_exceed:
+            t0 = cur_words[0][0]
+            t1 = max(t0 + 0.12, cur_words[-1][1])
+            raw_bursts.append((t0, t1, " ".join(w[2] for w in cur_words)))
+            cur_words = []
+            cur_len = 0
+        cur_words.append((ws, max(ws + 0.05, we), clean_tok))
+        cur_len = (cur_len + 1 + len(clean_tok)) if cur_len else len(clean_tok)
+
+    if cur_words:
+        t0 = cur_words[0][0]
+        t1 = max(t0 + 0.12, cur_words[-1][1])
+        raw_bursts.append((t0, t1, " ".join(w[2] for w in cur_words)))
+
+    # Strict non-overlap pass: guarantee burst[i].end <= burst[i+1].start - 0.04
+    clean_bursts: List[Tuple[float, float, str]] = []
+    for idx, (s0, s1, phrase) in enumerate(raw_bursts):
+        if clean_bursts and s0 < clean_bursts[-1][1] + 0.02:
+            s0 = clean_bursts[-1][1] + 0.02
+        if idx + 1 < len(raw_bursts):
+            next_start = raw_bursts[idx + 1][0]
+            s1 = min(s1, next_start - 0.04)
+        if s1 > s0 + 0.06:
+            clean_bursts.append((s0, s1, phrase))
+    return clean_bursts
+
+
 def transcribe_clip_to_ass(mp4_path: str, out_ass_path: str, tmp_dir: str) -> Tuple[Optional[str], str, str]:
     """
     Extracts streamer voice and builds synced yellow .ASS captions.
@@ -362,15 +406,7 @@ def transcribe_clip_to_ass(mp4_path: str, out_ass_path: str, tmp_dir: str) -> Tu
         if not words_all:
             return None, full_transcript, hook_transcript
 
-        bursts: List[Tuple[float, float, str]] = []
-        chunk_size = 4
-        for i in range(0, len(words_all), chunk_size):
-            grp = words_all[i:i + chunk_size]
-            t0 = grp[0][0]
-            t1 = max(t0 + 0.35, grp[-1][1])
-            phrase = " ".join(x[2] for x in grp).replace("{", "").replace("}", "").strip()
-            if phrase:
-                bursts.append((t0, t1, phrase))
+        bursts = _build_non_overlapping_bursts(words_all, max_words=3, max_chars=24)
 
         if not bursts:
             return None, full_transcript, hook_transcript
@@ -854,6 +890,10 @@ def run_self_test() -> int:
     assert not is_clip_safe("xQc: TIMING", "just put big ass exposed titties and ass")[0]
     assert not is_clip_safe("Crazy moment", "hello world", "what the fuck is this")[0]
     assert is_clip_safe("IShowSpeed meets robot", "bro this robot just did a backflip")[0]
+    test_bursts = _build_non_overlapping_bursts([(0.0, 0.25, "Yo"), (0.15, 0.30, "what"), (0.20, 0.45, "is"), (0.35, 0.55, "happening"), (0.50, 0.70, "right"), (0.65, 0.90, "now")])
+    assert len(test_bursts) >= 2
+    for i in range(len(test_bursts) - 1):
+        assert test_bursts[i][1] < test_bursts[i + 1][0], f"Caption overlap detected: {test_bursts}"
 
     with tempfile.TemporaryDirectory() as tmp:
         synth_clip = os.path.join(tmp, "clip.mp4")
