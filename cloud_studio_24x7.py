@@ -484,7 +484,18 @@ def build_viral_metadata(
                 '"tags" (list of 8 US YouTube tags).'
             )
 
-        models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        models_to_try = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash"]
+        # Auto-discover active Flash models for this key if hardcoded ones are retired
+        try:
+            mresp = requests.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}", timeout=15)
+            if mresp.status_code == 200:
+                for m in mresp.json().get("models", []):
+                    name = str(m.get("name", "")).replace("models/", "")
+                    methods = m.get("supportedGenerationMethods") or []
+                    if "generateContent" in methods and "flash" in name.lower() and name not in models_to_try:
+                        models_to_try.append(name)
+        except Exception:
+            pass
         for model_name in models_to_try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
             try:
