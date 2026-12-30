@@ -829,7 +829,18 @@ def main() -> int:
 
     if args.self_test:
         return run_self_test()
-    return run_factory(mode=args.mode, streamer_override=args.streamer.strip() or None)
+    mode = args.mode
+    # Long-video fix (2026-12-30): workflow only passes --mode long when a run
+    # starts at exactly 20:00 UTC, but GitHub delays scheduled runs, so long
+    # videos rarely triggered. If this is the evening run (19:00-21:59 UTC)
+    # on a day divisible by 3, do the long compilation instead of a Short.
+    if mode == "short":
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        if 19 <= now.hour <= 21 and now.timetuple().tm_yday % 3 == 0:
+            print(f"Long-video window: {now:%Y-%m-%d %H:%M} UTC, day {now.timetuple().tm_yday} -> switching short to long")
+            mode = "long"
+    return run_factory(mode=mode, streamer_override=args.streamer.strip() or None)
 
 
 if __name__ == "__main__":
